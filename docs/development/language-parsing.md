@@ -79,6 +79,29 @@ whose names end in `Test`, matching the default `quint test` name filter.
 Comments, strings, local definitions, and `run` witnesses without a `Test` suffix
 do not by themselves mark a file as a test. Quint support starts at Basic Tests.
 
+### Blood
+
+Blood (`.blood`) uses [Anomaly's Tree-sitter grammar](https://github.com/anomalyco/blood/tree/dev/editors/tree-sitter),
+vendored under `internal/tree_sitter/blood/`. Builds require CGO and the
+vendored sources. Analysis uses the same content reader for working files
+and Git snapshots.
+
+Blood has no import statements. Clarity indexes named declarations across the
+supplied snapshot and resolves qualified paths and bare names in the active
+namespace. Fully qualified `std.*` paths start at the root namespace.
+Unambiguous cross-file references produce edges. Bare private declarations can resolve within the same
+namespace and package, using the nearest `package.blood` as the boundary.
+Ordinary declarations cannot resolve symbols in test-only files. `package.blood` and `workspace.blood` remain graph nodes
+without source dependencies.
+
+Clarity recognizes top-level `test` and `prop` declarations, `tests.blood`,
+the `_test.blood`, `_tests.blood`, and `_spec.blood` suffixes, and files in
+`tests/`. The resolver conservatively skips names that may be shadowed
+within an item. It does not run the compiler or language server, evaluate
+workspace dependency and batch configuration, or infer generated definitions,
+implicit prelude bindings, or method targets from receiver types.
+Blood support starts at Basic Tests.
+
 ### Profiling Lean and Quint
 
 Both providers have opt-in corpus benchmarks. Each operation performs a complete

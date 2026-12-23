@@ -205,6 +205,7 @@ creates a browser-friendly visualization URL.
 
 Clarity supports dependency extraction for:
 
+- Blood
 - C, C++, C#
 - Dart
 - Go

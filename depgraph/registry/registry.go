@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"github.com/LegacyCodeHQ/clarity/depgraph/languages/blood"
 	"github.com/LegacyCodeHQ/clarity/depgraph/languages/c"
 	"github.com/LegacyCodeHQ/clarity/depgraph/languages/cpp"
 	"github.com/LegacyCodeHQ/clarity/depgraph/languages/csharp"
@@ -25,6 +26,7 @@ import (
 )
 
 var providers = []moduleapi.Provider{
+	blood.Provider{},
 	c.Provider{},
 	cpp.Provider{},
 	csharp.Provider{},
