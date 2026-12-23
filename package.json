@@ -17,6 +17,7 @@
   "files": [
     "bin/clarity.js",
     "scripts/postinstall.js",
+    "internal/tree_sitter/blood/LICENSE",
     "internal/tree_sitter/lean/LICENSE",
     "internal/tree_sitter/quint/LICENSE",
     "internal/tree_sitter/quint/NOTICE",

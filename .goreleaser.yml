@@ -66,6 +66,9 @@ archives:
     files:
       - LICENSE
       - README.md
+      - src: internal/tree_sitter/blood/LICENSE
+        dst: licenses/blood
+        strip_parent: true
       - src: internal/tree_sitter/lean/LICENSE
         dst: licenses/lean
         strip_parent: true
