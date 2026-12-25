@@ -36,22 +36,25 @@ entry fn colors(files: ColorInputs): ColorView {
   return (dot = fills(dominant, palette), mermaid = fills(dominant, defaultFill))
 }
 
-type Change: added | edited | deleted
+type Change: added | edited | deleted | appendLine | removeLines | emptyFile
 type Marker: sprout | plain | trash | absent
 type Label: (marker: Marker, plus: Count, minus: Count)
 type Link: historical | noLink
 type Changes: list<Change>
-type FileView: (addedFile: Label, editedFile: Label, deletedFile: Label, link: Link)
+type FileView: (addedFile: Label, editedFile: Label, deletedFile: Label, additionsOnly: Label, deletionsOnly: Label, link: Link)
 
 let absentLabel: Label = (marker = absent, plus = 0, minus = 0)
 
 entry fn lifecycle(changes: Changes): FileView {
-  let initial: FileView = (addedFile = absentLabel, editedFile = absentLabel, deletedFile = absentLabel, link = noLink)
+  let initial: FileView = (addedFile = absentLabel, editedFile = absentLabel, deletedFile = absentLabel, additionsOnly = absentLabel, deletionsOnly = absentLabel, link = noLink)
   return for change in changes with view = initial {
     match change {
       added => (view with addedFile = (marker = sprout, plus = 1, minus = 0))
       edited => (view with editedFile = (marker = plain, plus = 1, minus = 1))
       deleted => (view with deletedFile = (marker = trash, plus = 0, minus = 2), link = historical)
+      appendLine => (view with additionsOnly = (marker = plain, plus = 1, minus = 0))
+      removeLines => (view with deletionsOnly = (marker = plain, plus = 0, minus = 2))
+      emptyFile => (view with deletionsOnly = (marker = plain, plus = 0, minus = 3))
     }
   }
 }
@@ -101,6 +104,18 @@ test colorTestsStayGreenWhenTheirTypeIsMinority {
 
 test fileLifecycleRetainsDeletedDependency {
   lifecycle([added, edited, deleted])
+}
+
+test fileCreationAndAnAdditionsOnlyEditBothShowPlusOne {
+  lifecycle([added, appendLine])
+}
+
+test fileDeletionAndADeletionsOnlyEditBothShowMinusTwo {
+  lifecycle([edited, deleted, removeLines])
+}
+
+test fileWithAllLinesRemovedStillExists {
+  lifecycle([emptyFile])
 }
 
 test rustProductionOnly {

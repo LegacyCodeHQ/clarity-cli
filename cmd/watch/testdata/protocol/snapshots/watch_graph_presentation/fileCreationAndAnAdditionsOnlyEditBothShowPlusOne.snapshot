@@ -1,0 +1,3 @@
+test fileCreationAndAnAdditionsOnlyEditBothShowPlusOne
+  lifecycle([added, appendLine])
+  returns (addedFile = (marker = sprout, plus = 1, minus = 0), editedFile = (marker = absent, plus = 0, minus = 0), deletedFile = (marker = absent, plus = 0, minus = 0), additionsOnly = (marker = plain, plus = 1, minus = 0), deletionsOnly = (marker = absent, plus = 0, minus = 0), link = noLink)

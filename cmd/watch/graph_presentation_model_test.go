@@ -118,8 +118,11 @@ func replayGraphColors(t *testing.T, dir string, operations []string) string {
 
 func replayGraphFileLifecycle(t *testing.T, dir string, operations []string) string {
 	t.Helper()
+	const keptLine = "export const keep = 1;\n"
 	writeGraphModelFile(t, dir, "edited.ts", "export const value = 1;\n")
 	writeGraphModelFile(t, dir, "deleted.ts", "import { value } from './edited';\nexport const deleted = value;\n")
+	writeGraphModelFile(t, dir, "append.ts", keptLine)
+	writeGraphModelFile(t, dir, "trim.ts", keptLine+"export const first = 2;\nexport const second = 3;\n")
 	runGit(t, dir, "add", ".")
 	runGit(t, dir, "commit", "-m", "seed files")
 	for _, operation := range operations {
@@ -130,6 +133,12 @@ func replayGraphFileLifecycle(t *testing.T, dir string, operations []string) str
 			writeGraphModelFile(t, dir, "edited.ts", "export const value = 2;\n")
 		case "deleted":
 			require.NoError(t, os.Remove(filepath.Join(dir, "deleted.ts")))
+		case "appendLine":
+			writeGraphModelFile(t, dir, "append.ts", keptLine+"export const extra = 2;\n")
+		case "removeLines":
+			writeGraphModelFile(t, dir, "trim.ts", keptLine)
+		case "emptyFile":
+			writeGraphModelFile(t, dir, "trim.ts", "")
 		default:
 			t.Fatalf("unknown file lifecycle operation %q", operation)
 		}
@@ -140,6 +149,8 @@ func replayGraphFileLifecycle(t *testing.T, dir string, operations []string) str
 	added, _ := graphModelLabel(t, dot, mermaid, "added.ts")
 	edited, editedID := graphModelLabel(t, dot, mermaid, "edited.ts")
 	deleted, deletedID := graphModelLabel(t, dot, mermaid, "deleted.ts")
+	additionsOnly, _ := graphModelLabel(t, dot, mermaid, "append.ts")
+	deletionsOnly, _ := graphModelLabel(t, dot, mermaid, "trim.ts")
 	link := "noLink"
 	if deletedID != "" {
 		require.Contains(t, graphModelDOTNode(dot, "deleted.ts"), `style="filled,dashed", fillcolor="#ffe6e6"`)
@@ -153,7 +164,8 @@ func replayGraphFileLifecycle(t *testing.T, dir string, operations []string) str
 		require.Contains(t, mermaid, "linkStyle 0 stroke:#CC3333,stroke-width:2px,stroke-dasharray: 5 5")
 		link = "historical"
 	}
-	return fmt.Sprintf("(addedFile = %s, editedFile = %s, deletedFile = %s, link = %s)", added, edited, deleted, link)
+	return fmt.Sprintf("(addedFile = %s, editedFile = %s, deletedFile = %s, additionsOnly = %s, deletionsOnly = %s, link = %s)",
+		added, edited, deleted, additionsOnly, deletionsOnly, link)
 }
 
 func replayGraphRustChanges(t *testing.T, dir string, operations []string) string {
