@@ -163,6 +163,45 @@ func TestHandleSSE_MultiLineData(t *testing.T) {
 	assert.Equal(t, multiLine, payload.WorkingSnapshots[0].DOT)
 }
 
+type singleEventRecorder struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+}
+
+func (w singleEventRecorder) Flush() {
+	w.ResponseRecorder.Flush()
+	w.cancel()
+}
+
+func TestHandleSSE_StreamIDSurvivesReconnectAndChangesWithBroker(t *testing.T) {
+	readEvent := func(b *broker) protocol.GraphStreamPayload {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, protocol.RouteEvents, nil)
+		w := singleEventRecorder{ResponseRecorder: httptest.NewRecorder(), cancel: cancel}
+		handleSSE(b)(w, req)
+		var payload protocol.GraphStreamPayload
+		require.NoError(t, decodeSSEPayload(w.Body.String(), &payload))
+		require.NotEmpty(t, payload.StreamID)
+		return payload
+	}
+
+	before := newMainWorktreeBroker("/repo")
+	before.publish("main", "digraph { before; }")
+	initial := readEvent(before)
+	before.publish("main", "digraph { update; }")
+	reconnected := readEvent(before)
+	assert.Equal(t, initial.StreamID, reconnected.StreamID)
+	assert.Greater(t, reconnected.LatestWorkingID, initial.LatestWorkingID)
+
+	after := newMainWorktreeBroker("/repo")
+	after.publish("main", "digraph { after; }")
+	restarted := readEvent(after)
+	assert.NotEqual(t, initial.StreamID, restarted.StreamID)
+	assert.Equal(t, initial.LatestWorkingID, restarted.LatestWorkingID)
+}
+
 func TestBroker_PublishSkipsDuplicateSnapshots(t *testing.T) {
 	b := newMainWorktreeBroker("/repo")
 	ch := b.subscribe()

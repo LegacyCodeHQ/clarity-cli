@@ -93,6 +93,8 @@ export interface PersistedSessionDetail extends PersistedSessionSummary {
 }
 
 export interface GraphStreamPayload {
+  // Broker run that issued the snapshot and collection IDs. Older streams omit it.
+  streamId?: string;
   worktrees?: WorktreeDescriptor[];
   // Session-global render format of every snapshot's `dot` field ("dot" or
   // "mermaid"). Absent on older payloads; treated as "dot".
@@ -294,6 +296,7 @@ export function normalizeGraphStreamPayload(payload: unknown): GraphStreamPayloa
   const p = payload as Record<string, unknown>;
 
   return {
+    ...(typeof p.streamId === "string" && p.streamId !== "" ? { streamId: p.streamId } : {}),
     worktrees: Array.isArray(p.worktrees)
       ? p.worktrees.map(normalizeWorktree).filter((worktree): worktree is WorktreeDescriptor => worktree !== null)
       : [],

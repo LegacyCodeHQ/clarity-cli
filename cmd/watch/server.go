@@ -19,6 +19,7 @@ import (
 	"github.com/LegacyCodeHQ/clarity/cmd/watch/protocol"
 	"github.com/LegacyCodeHQ/clarity/cmd/watch/store"
 	"github.com/LegacyCodeHQ/clarity/vcs"
+	"github.com/google/uuid"
 )
 
 const maxSnapshots = 250
@@ -52,6 +53,7 @@ func (s *worktreeState) finishUpdate() {
 // while aggregating them into a single flat SSE payload.
 type broker struct {
 	mu             sync.Mutex
+	streamID       string
 	clients        map[chan protocol.GraphStreamPayload]struct{}
 	worktrees      []protocol.WorktreeDescriptor
 	worktreeIndex  map[string]int
@@ -76,6 +78,7 @@ type broker struct {
 
 func newBroker() *broker {
 	return &broker{
+		streamID:       uuid.NewString(),
 		clients:        make(map[chan protocol.GraphStreamPayload]struct{}),
 		worktreeIndex:  make(map[string]int),
 		worktreeStates: make(map[string]*worktreeState),
@@ -486,6 +489,7 @@ func (b *broker) currentPayloadLocked() (protocol.GraphStreamPayload, bool) {
 	}
 
 	return protocol.GraphStreamPayload{
+		StreamID:               b.streamID,
 		Worktrees:              worktrees,
 		Format:                 b.format,
 		WorkingSnapshots:       working,

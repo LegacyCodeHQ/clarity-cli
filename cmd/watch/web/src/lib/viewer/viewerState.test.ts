@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, it, expect } from 'vitest';
+import { normalizeGraphStreamPayload } from '../protocol/viewerProtocol';
 import {
   applyLiveSelection,
   applySliderInput,
@@ -100,6 +101,78 @@ function baseState(): ViewerState {
     format: "dot",
   };
 }
+
+describe('reconnecting the graph stream', () => {
+  const fixtures = import.meta.glob<string>('../../../../testdata/protocol/snapshots/reconnect/*.snapshot', {
+    eager: true,
+    query: '?raw',
+    import: 'default',
+  });
+  const cases = Object.entries(fixtures).map(([path, data]) => ({ name: path.split('/').pop(), data }));
+  expect(cases.length).toBeGreaterThan(0);
+
+  const worktrees = [
+    { id: 'main', kind: 'main', active: true, changedFiles: 1 },
+    { id: 'linked', kind: 'linked', active: true, changedFiles: 1 },
+  ];
+
+  it.each(cases)('matches the Buttermilk reconnect model for $name', ({ data }) => {
+    const expected = /^  returns (.+)$/m.exec(data)?.[1];
+    const restarted = data.startsWith('test reconnectToRestartedBroker');
+    const initial = normalizeGraphStreamPayload({
+      streamId: 'before',
+      worktrees,
+      workingSnapshots: [
+        snapshot(1, 'digraph g101 {}'),
+        snapshot(2, 'digraph g102 {}'),
+        snapshot(3, 'digraph g103 {}'),
+        snapshot(4, 'digraph g111 {}', 'linked'),
+      ],
+    });
+    let state = mergePayload(baseState(), initial);
+    state = selectWorktree(state, 'linked');
+    state = selectWorktree(state, 'main');
+    state = applySliderInput(state, '1');
+    expect(getViewModel(state).renderDot).toBe('digraph g102 {}');
+    expect(getWorktreeChangeStatus(state, 'linked')).toBe('seen');
+
+    const next = mergePayload(state, normalizeGraphStreamPayload({
+      streamId: restarted ? 'after' : 'before',
+      worktrees,
+      workingSnapshots: restarted
+        ? [
+          snapshot(1, 'digraph g201 {}'),
+          snapshot(2, 'digraph g202 {}'),
+          snapshot(3, 'digraph g203 {}'),
+          snapshot(4, 'digraph g211 {}', 'linked'),
+        ]
+        : [...initial.workingSnapshots, snapshot(5, 'digraph g104 {}')],
+    }));
+    const graph = /^digraph g(\d+) \{\}$/.exec(getViewModel(next).renderDot ?? '')?.[1];
+    const selection = next.liveSnapshotIndex === null ? 'live' : 'pinned';
+    const other = getWorktreeChangeStatus(next, 'linked');
+    expect(`(graph = ${graph}, selection = ${selection}, other = ${other})`).toBe(expected);
+  });
+
+  it('drops an old archive selection when the new stream reuses the collection ID', () => {
+    const initial = normalizeGraphStreamPayload({
+      streamId: 'before',
+      worktrees,
+      pastCollections: [collection(1, [snapshot(1, 'digraph old {}')])],
+    });
+    const state = applySourceSelection(mergePayload(baseState(), initial), 'collection:1');
+    expect(state.selectedCollectionID).toBe(1);
+
+    const next = mergePayload(state, normalizeGraphStreamPayload({
+      streamId: 'after',
+      worktrees,
+      workingSnapshots: [snapshot(2, 'digraph current {}')],
+      pastCollections: [collection(1, [snapshot(1, 'digraph unrelated {}')])],
+    }));
+    expect(next.selectedCollectionID).toBeNull();
+    expect(getViewModel(next).renderDot).toBe('digraph current {}');
+  });
+});
 
 describe('mergePayload', () => {
   const fixtures = import.meta.glob<string>('../../../../testdata/protocol/snapshots/timeline/*.snapshot', {

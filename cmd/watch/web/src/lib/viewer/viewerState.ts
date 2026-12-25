@@ -21,6 +21,7 @@ export interface WorktreeBucket {
 }
 
 export interface ViewerState {
+  streamId?: string;
   // Multi-worktree: the registered tab set + which tab is active.
   worktrees: WorktreeDescriptor[];
   selectedWorktreeID: string;
@@ -227,6 +228,7 @@ export function normalizeState(state: Partial<ViewerState>): ViewerState {
   const projected = projectBucketsForState({ ...(state as ViewerState), byWorktree }, selectedWorktreeID);
 
   const next: ViewerState = {
+    streamId: state.streamId,
     worktrees,
     selectedWorktreeID,
     byWorktree,
@@ -352,11 +354,13 @@ function bucketPayload(payload: GraphStreamPayload): Record<string, WorktreeBuck
 }
 
 export function mergePayload(state: ViewerState, payload: GraphStreamPayload): ViewerState {
+  const streamId = payload.streamId ?? state.streamId;
+  const streamChanged = state.streamId !== undefined && streamId !== state.streamId;
   const worktrees = payload.worktrees || state.worktrees;
   const byWorktree = bucketPayload(payload);
   const selectedWorktreeID = resolveSelectedWorktreeID(worktrees, state.selectedWorktreeID);
   let liveSnapshotIndex = state.liveSnapshotIndex;
-  if (selectedWorktreeID !== state.selectedWorktreeID) {
+  if (streamChanged || selectedWorktreeID !== state.selectedWorktreeID) {
     liveSnapshotIndex = null;
   } else if (liveSnapshotIndex !== null) {
     const pinned = state.workingSnapshots[liveSnapshotIndex];
@@ -369,10 +373,16 @@ export function mergePayload(state: ViewerState, payload: GraphStreamPayload): V
   }
   return normalizeState({
     ...state,
+    streamId,
     worktrees,
     selectedWorktreeID,
     byWorktree,
     liveSnapshotIndex,
+    // In-memory IDs start over with each broker. Persisted session IDs come from the database.
+    selectedCollectionID: streamChanged ? null : state.selectedCollectionID,
+    selectedCollectionSnapshotIndex: streamChanged ? 0 : state.selectedCollectionSnapshotIndex,
+    seenSnapshotID: streamChanged ? {} : state.seenSnapshotID,
+    unseenOnEntry: streamChanged ? null : state.unseenOnEntry,
     format: payload.format ?? state.format ?? "dot",
     // Discard the previous projection so it can't leak through normalizeState's
     // fallback when the new bucket is empty for the selected worktree.
