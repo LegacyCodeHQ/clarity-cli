@@ -1,0 +1,3 @@
+test commitsAfterResumingTwice
+  observe([recordA, recordB, restart, recordC, restart, commit])
+  returns (entries = 1, timeline = [a, b, c])

@@ -1,0 +1,3 @@
+test commitsAfterEditingResumedSession
+  observe([recordA, recordB, restart, recordC, commit])
+  returns (entries = 1, timeline = [a, b, c])

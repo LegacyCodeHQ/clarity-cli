@@ -1,0 +1,3 @@
+test commitsImmediatelyAfterResume
+  observe([recordA, recordB, restart, commit])
+  returns (entries = 1, timeline = [a, b])

@@ -1,0 +1,38 @@
+type Count: int
+type Graph: a | b | c
+type Timeline: list<Graph>
+type Operation: recordA | recordB | recordC | restart | commit
+type Trace: list<Operation>
+type State: (saved: Timeline, archive: Timeline, entries: Count)
+type View: (entries: Count, timeline: Timeline)
+
+let initial: State = (saved = [], archive = [], entries = 0)
+
+entry fn observe(trace: Trace): View {
+  let history: State = for operation in trace with state = initial {
+    match operation {
+      recordA => (state with saved = [a])
+      recordB => (state with saved = [a, b])
+      recordC => (state with saved = [a, b, c])
+      restart => state
+      commit => (state with archive = state.saved, entries = 1)
+    }
+  }
+  return (entries = history.entries, timeline = history.archive)
+}
+
+test commitsWithoutRestart {
+  observe([recordA, recordB, commit])
+}
+
+test commitsImmediatelyAfterResume {
+  observe([recordA, recordB, restart, commit])
+}
+
+test commitsAfterEditingResumedSession {
+  observe([recordA, recordB, restart, recordC, commit])
+}
+
+test commitsAfterResumingTwice {
+  observe([recordA, recordB, restart, recordC, restart, commit])
+}
