@@ -6,7 +6,7 @@ op Count: +
 
 type Recovery: idle | pending
 type Directory: absent | unwatched | watched
-type Operation: lostWriteB | lostWriteC | lostCreate | unchangedPoll | overflow | otherError | quiet
+type Operation: lostWriteB | lostWriteC | lostCreate | overflow | otherError | quiet
 type Operations: list<Operation>
 type WatchState: (disk: Graph, visible: Graph, published: Count, recovery: Recovery, directory: Directory)
 type View: (visible: Graph, published: Count, directory: Directory)
@@ -36,7 +36,6 @@ entry fn observe(operations: Operations): View {
       lostWriteB => (watch with disk = graphB)
       lostWriteC => (watch with disk = graphC)
       lostCreate => (watch with directory = unwatched)
-      unchangedPoll => watch
       overflow => (watch with recovery = pending)
       otherError => watch
       quiet => match watch.recovery {
@@ -48,8 +47,8 @@ entry fn observe(operations: Operations): View {
   return (visible = state.visible, published = state.published, directory = state.directory)
 }
 
-test recoversWithUnchangedGitStatus {
-  observe([lostWriteB, unchangedPoll, overflow, quiet])
+test overflowRecoversBeforeGitPoll {
+  observe([lostWriteB, overflow, quiet])
 }
 
 test overflowRestoresMissedDirectoryWatch {
@@ -65,5 +64,5 @@ test overflowWaitsForQuiet {
 }
 
 test otherErrorsDoNotScheduleRecovery {
-  observe([lostWriteB, otherError, unchangedPoll, quiet])
+  observe([lostWriteB, otherError, quiet])
 }

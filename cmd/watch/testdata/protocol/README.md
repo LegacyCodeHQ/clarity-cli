@@ -117,3 +117,18 @@ buttermilk check cmd/watch/testdata/protocol/worktree_replacement.bm
 buttermilk test cmd/watch/testdata/protocol/worktree_replacement.bm
 go test ./cmd/watch -run '^TestWatchWorktreeReplacementModel$'
 ```
+
+## Silently missed writes
+
+`missed_write.bm` models edits that change the bytes of a tracked or untracked
+source file while Git status stays the same. The Go replay omits filesystem
+notifications and advances the periodic poll and debounce. It checks the
+published graph and counts rebuilds, including same-size writes with a restored
+modification time and runs where polling sees unchanged bytes.
+
+```sh
+buttermilk check cmd/watch/testdata/protocol/missed_write.bm
+buttermilk test cmd/watch/testdata/protocol/missed_write.bm
+go test ./cmd/watch -run '^TestWatchMissedWriteModel$'
+go test ./cmd/watch -run '^$' -bench '^BenchmarkFingerprintDirtySources$'
+```

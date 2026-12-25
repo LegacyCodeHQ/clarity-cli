@@ -72,6 +72,14 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 		}
 		fmt.Fprintf(os.Stderr, "git state read error: %v\n", err)
 	}
+	sampleDirtySources := func(state git.RepositoryState) sourceFingerprint {
+		fingerprint, err := fingerprintDirtySources(worktreePath, state)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dirty source read error: %v\n", err)
+		}
+		return fingerprint
+	}
+	lastDirtySources := sampleDirtySources(lastGitState)
 	observeHEAD := func(head git.HEADState) error {
 		if head == lastHEAD {
 			return nil
@@ -191,7 +199,8 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 				fmt.Fprintf(os.Stderr, "git state read error: %v\n", err)
 				continue
 			}
-			if state == lastGitState && state.HEAD == lastHEAD {
+			dirtySources := sampleDirtySources(state)
+			if state == lastGitState && state.HEAD == lastHEAD && dirtySources == lastDirtySources {
 				continue
 			}
 			if err := observeHEAD(state.HEAD); err != nil {
@@ -202,6 +211,7 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 				continue
 			}
 			lastGitState = state
+			lastDirtySources = dirtySources
 			// Defer to the debounce timer rather than rebuilding immediately:
 			// a state change detected mid-burst (a refactor, a codegen regen)
 			// otherwise samples whatever half-written state the tree is in

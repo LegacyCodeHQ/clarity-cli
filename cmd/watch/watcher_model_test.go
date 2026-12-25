@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/LegacyCodeHQ/clarity/cmd/show/formatters"
-	"github.com/LegacyCodeHQ/clarity/vcs/git"
 	"github.com/fsnotify/fsnotify"
 	"github.com/stretchr/testify/require"
 )
@@ -57,8 +56,6 @@ func replayWatchOverflow(t *testing.T, operations []string, expected string) {
 		graphIDs[dot] = id
 	}
 	writeGraph("a", 1)
-	initialGitState, err := git.GetRepositoryStateSignature(dir)
-	require.NoError(t, err)
 
 	b := newMainWorktreeBroker(dir)
 	publishCurrentGraph(mainWorktreeID, dir, opts, b, formatter)
@@ -92,11 +89,6 @@ func replayWatchOverflow(t *testing.T, operations []string, expected string) {
 		case "lostCreate":
 			require.NoError(t, os.Mkdir(droppedDir, 0o755))
 			directoryCreated = true
-		case "unchangedPoll":
-			actualGitState, err := git.GetRepositoryStateSignature(dir)
-			require.NoError(t, err)
-			require.Equal(t, initialGitState, actualGitState)
-			time.Sleep(gitStatePollInterval)
 		case "overflow":
 			errs <- fmt.Errorf("watch backend: %w", fsnotify.ErrEventOverflow)
 		case "otherError":

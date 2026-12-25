@@ -18,7 +18,7 @@ type HEADState struct {
 // RepositoryState combines the checkout with porcelain status.
 type RepositoryState struct {
 	HEAD   HEADState
-	Status string
+	Status string // NUL-delimited porcelain v1 status.
 }
 
 // GetRepositoryState reads the checkout and current porcelain status.
@@ -27,11 +27,30 @@ func GetRepositoryState(repoPath string) (RepositoryState, error) {
 	if err != nil {
 		return RepositoryState{}, err
 	}
-	status, err := getPorcelainStatus(repoPath)
+	status, err := getPorcelainStatus(repoPath, "-z")
 	if err != nil {
 		return RepositoryState{}, err
 	}
 	return RepositoryState{HEAD: head, Status: status}, nil
+}
+
+// DirtyPaths returns paths relative to the repository root. Rename and copy
+// entries name the destination first in NUL-delimited porcelain output.
+func (s RepositoryState) DirtyPaths() []string {
+	var paths []string
+	skipSource := false
+	for entry := range strings.SplitSeq(s.Status, "\x00") {
+		if skipSource {
+			skipSource = false
+			continue
+		}
+		if len(entry) < 4 {
+			continue
+		}
+		paths = append(paths, entry[3:])
+		skipSource = strings.ContainsAny(entry[:2], "RC")
+	}
+	return paths
 }
 
 // GetRepositoryStateSignature returns a compact signature of repository state.
@@ -47,15 +66,16 @@ func GetRepositoryStateSignature(repoPath string) (string, error) {
 		return "", err
 	}
 
-	return fmt.Sprintf("%s\n%s", head, status), nil
+	return fmt.Sprintf("%s\n%s", head, strings.TrimSpace(status)), nil
 }
 
-func getPorcelainStatus(repoPath string) (string, error) {
-	status, stderr, err := runGitCommand(repoPath, "status", "--porcelain", "--untracked-files=all")
+func getPorcelainStatus(repoPath string, options ...string) (string, error) {
+	args := append([]string{"status", "--porcelain", "--untracked-files=all"}, options...)
+	status, stderr, err := runGitCommand(repoPath, args...)
 	if err != nil {
 		return "", gitCommandError(err, stderr)
 	}
-	return strings.TrimSpace(string(status)), nil
+	return string(status), nil
 }
 
 // GetHEADState distinguishes branch checkouts from changes to a branch tip.

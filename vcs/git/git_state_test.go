@@ -17,6 +17,11 @@ func TestGetRepositoryState_IdentifiesUnbornBranch(t *testing.T) {
 	assert.Equal(t, HEADState{Ref: "refs/heads/trunk", Commit: unbornHeadSignature}, state.HEAD)
 }
 
+func TestRepositoryState_DirtyPathsKeepsRawNamesAndRenameDestinations(t *testing.T) {
+	state := RepositoryState{Status: " M a file.ts\x00R  new\nname.ts\x00old name.ts\x00?? tab\tname.ts\x00"}
+	assert.Equal(t, []string{"a file.ts", "new\nname.ts", "tab\tname.ts"}, state.DirtyPaths())
+}
+
 func TestGetRepositoryStateSignature_ChangesAfterCommit(t *testing.T) {
 	dir := t.TempDir()
 	setupGitRepo(t, dir)
