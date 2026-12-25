@@ -1,0 +1,3 @@
+test fetchBeforeStaleClosureThenRefresh
+  observe([attach, fetchHistory, publishDirtyGraph, fetchHistory])
+  returns (entries = 1, live = current)

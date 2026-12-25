@@ -1,0 +1,40 @@
+type Count: int
+type Session: open | stale
+type Catalog: empty | open | stale
+type Request: settled | pending
+type Live: waiting | current
+type Operation: attach | publishDirtyGraph | fetchHistory
+type Trace: list<Operation>
+type State: (saved: Session, catalog: Catalog, request: Request, live: Live)
+type View: (entries: Count, live: Live)
+
+let initial: State = (saved = open, catalog = empty, request = settled, live = waiting)
+
+entry fn observe(trace: Trace): View {
+  let state: State = for operation in trace with viewer = initial {
+    match operation {
+      attach => (viewer with request = pending)
+      publishDirtyGraph => (viewer with saved = stale, request = pending, live = current)
+      fetchHistory => match viewer.request {
+        pending => match viewer.saved {
+          open => (viewer with catalog = open, request = settled)
+          stale => (viewer with catalog = stale, request = settled)
+        }
+        settled => viewer
+      }
+    }
+  }
+  return match state.catalog {
+    empty => (entries = 0, live = state.live)
+    open => (entries = 0, live = state.live)
+    stale => (entries = 1, live = state.live)
+  }
+}
+
+test fetchBeforeStaleClosureThenRefresh {
+  observe([attach, fetchHistory, publishDirtyGraph, fetchHistory])
+}
+
+test fetchAfterStaleClosure {
+  observe([publishDirtyGraph, attach, fetchHistory])
+}
