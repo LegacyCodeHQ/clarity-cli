@@ -105,3 +105,44 @@ it('refreshes saved history when a clean startup recovers an open session', asyn
   graphStore.mergePayload(graphEvent('after', false, 1));
   expect(fetch.mock.calls).toEqual([['/sessions'], ['/sessions']]);
 });
+
+it('opens saved graphs from a removed worktree after its tab is closed', async () => {
+  const worktree = { ...openSession, worktreeId: 'wt-original', worktreeLabel: 'feature-review' };
+  const saved = { ...worktree, closedAt: timestamp, closedReason: 'worktree_removed' };
+  const graphs = ['digraph a {}', 'digraph b {}'];
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json([worktree]))
+    .mockResolvedValueOnce(Response.json([saved]))
+    .mockResolvedValueOnce(Response.json({
+      ...saved,
+      snapshots: graphs.map((source, position) => ({ position, source, format: 'dot', createdAt: timestamp })),
+    }));
+  vi.stubGlobal('fetch', fetch);
+
+  graphStore.mergePayload(normalizeGraphStreamPayload({
+    streamId: 'watch',
+    worktrees: [
+      { id: 'main', kind: 'main', active: true },
+      { id: 'wt-original', kind: 'linked', active: false },
+    ],
+  }));
+  await vi.waitFor(() => expect(get(graphStore).persistedSessions).toHaveLength(1));
+  expect(get(viewModel).sourceOptions.map(option => option.value)).toEqual(['live']);
+
+  graphStore.mergePayload(normalizeGraphStreamPayload({
+    streamId: 'watch',
+    sessionListRevision: 1,
+    worktrees: [{ id: 'main', kind: 'main', active: true }],
+  }));
+  await vi.waitFor(() => {
+    const options = get(viewModel).sourceOptions;
+    expect(options.map(option => option.value)).toEqual(['live', 'session:1']);
+    expect(options[1]?.group).toBe('Removed worktree · feature-review');
+  });
+  graphStore.onSourceChange('session:1');
+  await vi.waitFor(() => expect(get(viewModel).renderDot).toBe(graphs[1]));
+  expect(get(viewModel).timeline.modeText).toBe('feature-review · Saved session #1');
+  graphStore.onSliderInput('0');
+  expect(get(viewModel).renderDot).toBe(graphs[0]);
+  expect(get(graphStore).worktrees.map(w => w.id)).toEqual(['main']);
+});

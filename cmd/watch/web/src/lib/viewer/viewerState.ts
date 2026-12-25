@@ -46,8 +46,8 @@ export interface ViewerState {
   liveSnapshotIndex: number | null;
 
   // Persisted session history (CLR-98/99): a project-wide, metadata-only
-  // listing fetched on attach and after broker restarts (GET /sessions). It spans
-  // every worktree and run. Selecting one of these is a third,
+  // listing fetched on attach and refreshed when the broker signals a change
+  // (GET /sessions). It spans every worktree and run. Selecting one of these is a third,
   // mutually-exclusive mode alongside the live working set and an
   // in-memory collection; see selectedPersistedSessionID.
   persistedSessions: PersistedSessionSummary[];
@@ -626,16 +626,10 @@ export function getSourceOptions(state: ViewerState, timeFormatter: TimeFormatte
 }
 
 /**
- * The past-runs block of the dropdown (CLR-99): every persisted session
- * for the selected worktree, excluding the current run's own still-open
- * session (that's the live working set, not history) and excluding
- * anything already visible via pastCollections (see
- * protocol.SnapshotCollection.SessionID / Collection.sessionId) — the
- * current run's own closed sessions must show up once, not twice.
- *
- * Sorted by run (newest first) then session number (newest first) within
- * a run, so consecutive options share a `group` label — required for
- * SourceSelector.svelte's <optgroup> rendering to group correctly.
+ * Show saved sessions for the selected tab and for worktrees without a tab.
+ * Each archive already available in this tab appears once. Sessions for
+ * absent worktrees are grouped by original worktree so closing a tab keeps
+ * its saved history reachable.
  */
 function getPersistedSessionOptions(state: ViewerState, timeFormatter: TimeFormatter): SourceOption[] {
   const alreadyShown = new Set(
@@ -644,31 +638,50 @@ function getPersistedSessionOptions(state: ViewerState, timeFormatter: TimeForma
       .filter((id): id is number => typeof id === "number" && id > 0),
   );
 
+  const tabIDs = new Set(state.worktrees.map(worktree => worktree.id));
   const sessions = state.persistedSessions
-    .filter((s) => s.worktreeId === state.selectedWorktreeID)
     .filter((s) => s.closedAt !== null)
     .filter((s) => !alreadyShown.has(s.id))
     .sort((a, b) => b.runId - a.runId || b.number - a.number);
+  const selected = sessions.filter(session => session.worktreeId === state.selectedWorktreeID);
+  const detached = sessions.filter(session => session.worktreeId !== state.selectedWorktreeID
+    && !tabIDs.has(session.worktreeId));
 
   // A run's own started_at isn't in the summary (only its id) — the
   // earliest session recorded under a run is a reasonable, honest stand-in
   // for when that run's visible history begins.
   const runStartTimes = new Map<number, string>();
-  for (const s of sessions) {
+  for (const s of selected) {
     const existing = runStartTimes.get(s.runId);
     if (!existing || s.createdAt < existing) {
       runStartTimes.set(s.runId, s.createdAt);
     }
   }
 
-  return sessions.map((s) => {
+  const worktreeNames = new Map(detached.map(session => [session.worktreeId, session.worktreeLabel || session.worktreeId]));
+  const nameCounts = new Map<string, number>();
+  for (const name of [...worktreeNames.values(), ...state.worktrees.map(worktree => worktree.label)]) {
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
+  detached.sort((a, b) => worktreeNames.get(a.worktreeId)!.localeCompare(worktreeNames.get(b.worktreeId)!)
+    || a.worktreeId.localeCompare(b.worktreeId));
+
+  return [...selected, ...detached].map((s) => {
     const detail = s.closedReason === "committed"
       ? `${s.commitCount} commit${s.commitCount === 1 ? "" : "s"}`
       : s.closedReason || "closed";
+    const worktreeName = worktreeNames.get(s.worktreeId);
+    let group: string;
+    if (worktreeName === undefined) {
+      group = `Run started ${timeFormatter(runStartTimes.get(s.runId) ?? s.createdAt)}`;
+    } else {
+      const identity = nameCounts.get(worktreeName) === 1 ? worktreeName : `${worktreeName} (${s.worktreeId})`;
+      group = `Removed worktree · ${identity}`;
+    }
     return {
       value: `session:${s.id}`,
       text: `#${s.number} (${detail}, ${timeFormatter(s.createdAt)})`,
-      group: `Run started ${timeFormatter(runStartTimes.get(s.runId)!)}`,
+      group,
     };
   });
 }
@@ -834,7 +847,9 @@ function getPersistedSessionViewModel(
     // format for an empty session.
     renderFormat: snapshots[0]?.format || state.format,
     timeline: {
-      modeText: `Persisted session #${detail.number}`,
+      modeText: detail.worktreeId === state.selectedWorktreeID
+        ? `Persisted session #${detail.number}`
+        : `${detail.worktreeLabel || detail.worktreeId} · Saved session #${detail.number}`,
       sliderDisabled: total <= 1,
       sliderMax: total > 0 ? String(total - 1) : "0",
       sliderValue: total > 0 ? String(index) : "0",

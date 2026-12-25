@@ -650,9 +650,13 @@ describe('persisted session history (CLR-99)', () => {
   const fmt = (ts: string) => ts;
 
   describe('getSourceOptions — past-run block', () => {
-    it('filters to the selected worktree', () => {
+    it('keeps sessions for other open tabs in those tabs', () => {
       const state: ViewerState = {
         ...baseState(),
+        worktrees: [
+          { id: "main", path: "/repo", label: "main", kind: "main", active: true, changedFiles: 0 },
+          { id: "wt-a", path: "/wt-a", label: "feature", kind: "linked", active: true, changedFiles: 0 },
+        ],
         persistedSessions: [
           persistedSession({ id: 1, worktreeId: "main" }),
           persistedSession({ id: 2, worktreeId: "wt-a" }),
@@ -661,6 +665,25 @@ describe('persisted session history (CLR-99)', () => {
       const options = getSourceOptions(state, fmt);
       const sessionValues = options.filter((o) => o.value.startsWith("session:")).map((o) => o.value);
       expect(sessionValues).toEqual(["session:1"]);
+    });
+
+    it('keeps same-name removed worktrees distinct from each other and a replacement tab', () => {
+      const state: ViewerState = {
+        ...baseState(),
+        selectedWorktreeID: "wt-replacement",
+        worktrees: [{ id: "wt-replacement", path: "/wt", label: "feature", kind: "linked", active: true, changedFiles: 0 }],
+        persistedSessions: [
+          persistedSession({ id: 1, worktreeId: "wt-original", worktreeLabel: "feature" }),
+          persistedSession({ id: 2, worktreeId: "wt-old", worktreeLabel: "feature" }),
+          persistedSession({ id: 3, worktreeId: "wt-replacement", worktreeLabel: "feature" }),
+          persistedSession({ id: 4, worktreeId: "wt-legacy" }),
+        ],
+      };
+      const groups = new Map(getSourceOptions(state, fmt).map(option => [option.value, option.group]));
+      expect(groups.get("session:1")).toBe("Removed worktree · feature (wt-original)");
+      expect(groups.get("session:2")).toBe("Removed worktree · feature (wt-old)");
+      expect(groups.get("session:3")).toMatch(/^Run started /);
+      expect(groups.get("session:4")).toBe("Removed worktree · wt-legacy");
     });
 
     it('excludes a still-open session — that is the live state, not history', () => {

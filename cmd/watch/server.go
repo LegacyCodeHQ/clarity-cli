@@ -217,6 +217,8 @@ func (b *broker) markWorktreeFinished(worktreeID string) {
 	if hadHistory && dbSessionID != 0 {
 		if err := store.CloseSessionWorktreeRemoved(dbStore, dbSessionID); err != nil {
 			fmt.Fprintf(os.Stderr, "persist session close (worktree_removed) for %s: %v\n", worktreeID, err)
+		} else {
+			b.invalidateSessionList()
 		}
 	}
 }
@@ -246,8 +248,11 @@ func (b *broker) closeWorktree(worktreeID string) closeOutcome {
 		return closeActive
 	}
 	b.unregisterWorktreeLocked(idx, worktreeID)
-	b.broadcastLocked()
 	dbStore := b.dbStore
+	if dbStore != nil {
+		b.sessionListRevision++
+	}
+	b.broadcastLocked()
 	b.mu.Unlock()
 
 	if dbStore != nil {
@@ -518,11 +523,15 @@ func (b *broker) reconcileCleanSessions(worktreeID string) {
 	}
 	s.priorSessionsReconciled = true
 	if changed {
-		b.mu.Lock()
-		b.sessionListRevision++
-		b.broadcastLocked()
-		b.mu.Unlock()
+		b.invalidateSessionList()
 	}
+}
+
+func (b *broker) invalidateSessionList() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sessionListRevision++
+	b.broadcastLocked()
 }
 
 func (b *broker) broadcastLocked() {
@@ -861,6 +870,7 @@ func toPersistedSessionSummary(s store.SessionSummary) protocol.PersistedSession
 	return protocol.PersistedSessionSummary{
 		ID:            s.ID,
 		WorktreeID:    s.WorktreeID,
+		WorktreeLabel: s.WorktreeLabel,
 		RunID:         s.RunID,
 		Number:        s.Number,
 		CreatedAt:     s.CreatedAt,

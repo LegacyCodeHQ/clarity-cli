@@ -7,10 +7,7 @@
     graphStore.onSourceChange(target.value);
   }
 
-  // Options with a `group` label (CLR-99: past-run sessions, grouped by
-  // which watch run produced them) render inside an <optgroup>; the
-  // live/frozen/in-memory-collection options stay top-level, unchanged
-  // from before grouping existed.
+  // Saved sessions group by run or by removed worktree; live sources stay top-level.
   $: blocks = groupSourceOptions($viewModel.sourceOptions);
 </script>
 

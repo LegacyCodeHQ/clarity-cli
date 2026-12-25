@@ -13,6 +13,7 @@ import (
 type SessionSummary struct {
 	ID            int64
 	WorktreeID    string
+	WorktreeLabel string
 	RunID         int64
 	Number        int
 	CreatedAt     time.Time
@@ -51,7 +52,7 @@ type SessionDetail struct {
 // back together itself.
 func ListSessions(db *sql.DB, projectID string) ([]SessionSummary, error) {
 	query := `
-		SELECT s.id, s.worktree_id, s.run_id, s.number, s.created_at, s.closed_at, s.closed_reason,
+		SELECT s.id, s.worktree_id, COALESCE(w.last_known_label, ''), s.run_id, s.number, s.created_at, s.closed_at, s.closed_reason,
 		       (SELECT COUNT(*) FROM snapshots WHERE session_id = s.id),
 		       (SELECT COUNT(*) FROM commits WHERE session_id = s.id)
 		FROM sessions s
@@ -100,10 +101,12 @@ func GetSessionDetail(db *sql.DB, sessionID int64) (detail SessionDetail, found 
 
 func sessionSummaryByID(db *sql.DB, sessionID int64) (SessionSummary, bool, error) {
 	query := `
-		SELECT id, worktree_id, run_id, number, created_at, closed_at, closed_reason,
-		       (SELECT COUNT(*) FROM snapshots WHERE session_id = sessions.id),
-		       (SELECT COUNT(*) FROM commits WHERE session_id = sessions.id)
-		FROM sessions WHERE id = ?`
+		SELECT s.id, s.worktree_id, COALESCE(w.last_known_label, ''), s.run_id, s.number, s.created_at, s.closed_at, s.closed_reason,
+		       (SELECT COUNT(*) FROM snapshots WHERE session_id = s.id),
+		       (SELECT COUNT(*) FROM commits WHERE session_id = s.id)
+		FROM sessions s
+		JOIN worktrees w ON w.id = s.worktree_id
+		WHERE s.id = ?`
 	summary, err := scanSessionSummary(db.QueryRow(query, sessionID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return SessionSummary{}, false, nil
@@ -123,7 +126,7 @@ func scanSessionSummary(row interface{ Scan(dest ...any) error }) (SessionSummar
 	var closedAt sql.NullTime
 	var closedReason sql.NullString
 	err := row.Scan(
-		&s.ID, &s.WorktreeID, &s.RunID, &s.Number, &s.CreatedAt, &closedAt, &closedReason,
+		&s.ID, &s.WorktreeID, &s.WorktreeLabel, &s.RunID, &s.Number, &s.CreatedAt, &closedAt, &closedReason,
 		&s.SnapshotCount, &s.CommitCount)
 	if err != nil {
 		return SessionSummary{}, err

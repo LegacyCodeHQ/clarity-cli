@@ -95,7 +95,7 @@ type CommitSummary struct {
 type GraphStreamPayload struct {
 	// StreamID identifies the broker run that issued the snapshot and collection IDs.
 	StreamID string `json:"streamId,omitempty"`
-	// SessionListRevision changes when the broker recovers sessions from an earlier run.
+	// SessionListRevision changes when persisted session history needs to be refetched.
 	SessionListRevision uint64               `json:"sessionListRevision,omitempty"`
 	Worktrees           []WorktreeDescriptor `json:"worktrees"`
 	// Format is the render format of every snapshot's DOT field for this watch
@@ -135,6 +135,7 @@ type SnapshotCollection struct {
 type PersistedSessionSummary struct {
 	ID            int64      `json:"id"`
 	WorktreeID    string     `json:"worktreeId"`
+	WorktreeLabel string     `json:"worktreeLabel,omitempty"`
 	RunID         int64      `json:"runId"`
 	Number        int        `json:"number"`
 	CreatedAt     time.Time  `json:"createdAt"`

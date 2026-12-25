@@ -60,6 +60,7 @@ export interface Collection {
 export interface PersistedSessionSummary {
   id: number;
   worktreeId: string;
+  worktreeLabel?: string;
   runId: number;
   number: number;
   createdAt: string;
@@ -206,6 +207,7 @@ function normalizePersistedSessionSummary(raw: unknown): PersistedSessionSummary
   return {
     id: r.id as number,
     worktreeId: r.worktreeId,
+    ...(typeof r.worktreeLabel === "string" && r.worktreeLabel.trim() ? { worktreeLabel: r.worktreeLabel } : {}),
     runId: Number.isFinite(r.runId) ? (r.runId as number) : 0,
     number: Number.isFinite(r.number) ? (r.number as number) : 0,
     createdAt: typeof r.createdAt === "string" ? r.createdAt : new Date(0).toISOString(),
