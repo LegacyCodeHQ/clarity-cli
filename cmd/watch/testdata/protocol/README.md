@@ -69,3 +69,17 @@ buttermilk check cmd/watch/testdata/protocol/commit_boundary.bm
 buttermilk test cmd/watch/testdata/protocol/commit_boundary.bm
 go test ./cmd/watch -run '^TestWatchCommitBoundaryModel$'
 ```
+
+## Archive persistence
+
+`persisted_archive.bm` models snapshots that reach the viewer before their
+SQLite writes complete. The Go replay reserves the database's only connection
+to pause a write while removal, commit, or discard is requested. After the
+operations finish, it reopens the database and checks the saved snapshots,
+their order, the session close reason, and the archived collection's session ID.
+
+```sh
+buttermilk check cmd/watch/testdata/protocol/persisted_archive.bm
+buttermilk test cmd/watch/testdata/protocol/persisted_archive.bm
+go test ./cmd/watch -run '^TestWatchPersistedArchiveModel$'
+```

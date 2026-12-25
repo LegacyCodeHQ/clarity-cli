@@ -1010,9 +1010,11 @@ func TestPublishCurrentGraph_NoUncommittedChangesClearsWorkingSnapshots(t *testi
 	dir := t.TempDir()
 	initGitRepo(t, dir)
 
-	b := newBroker()
+	b := newMainWorktreeBroker(dir)
+	b.publish("main", "digraph { A; }")
 	ch := b.subscribe()
 	defer b.unsubscribe(ch)
+	require.Len(t, (<-ch).WorkingSnapshots, 1)
 
 	formatter, err := formatters.NewFormatter("dot")
 	require.NoError(t, err)

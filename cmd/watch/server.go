@@ -27,6 +27,9 @@ const watchPageTitleSuffix = "clarity watch"
 
 // worktreeState holds the per-worktree snapshot history and archived cycles.
 type worktreeState struct {
+	// update serializes snapshot writes and session closure for this worktree.
+	// Take it before broker.mu, and release broker.mu before doing SQLite I/O.
+	update         chan struct{}
 	history        []protocol.GraphSnapshot
 	archivedCycles []protocol.SnapshotCollection
 	hasState       bool
@@ -34,14 +37,14 @@ type worktreeState struct {
 	// watcher-attach state) has already been emitted. Set once and never reset,
 	// so the session-start marker doesn't reappear after commit/archive cycles.
 	sessionStarted bool
-	// dbSessionID and dbSnapshotPos track the persisted session this
-	// process's live snapshot stream is being written into (see
-	// broker.publish). dbSessionID is 0 until the first snapshot of this
-	// worktree's lifetime in this process opens one via store.OpenSession —
-	// each process always opens a fresh session, never resumes one left
-	// open by an earlier run (that's restart hydration's job, not this).
+	// dbSessionID and dbSnapshotPos track the current persisted session and
+	// are protected by update. The first snapshot opens or resumes a session.
 	dbSessionID   int64
 	dbSnapshotPos int
+}
+
+func (s *worktreeState) finishUpdate() {
+	<-s.update
 }
 
 // broker manages SSE client connections and broadcasts graph snapshots.
@@ -123,7 +126,7 @@ func (b *broker) registerWorktree(desc protocol.WorktreeDescriptor) {
 	} else {
 		b.worktreeIndex[desc.ID] = len(b.worktrees)
 		b.worktrees = append(b.worktrees, desc)
-		b.worktreeStates[desc.ID] = &worktreeState{}
+		b.worktreeStates[desc.ID] = &worktreeState{update: make(chan struct{}, 1)}
 	}
 	b.broadcastLocked()
 	dbStore, projectID := b.dbStore, b.projectID
@@ -179,21 +182,18 @@ func (b *broker) unregisterWorktreeLocked(idx int, worktreeID string) {
 // still browse the frozen final state; the UI surfaces a close affordance
 // and the teardown completes via closeWorktree.
 func (b *broker) markWorktreeFinished(worktreeID string) {
-	b.mu.Lock()
-	finished := false
-	var dbSessionID int64
-	var hadHistory bool
-	if idx, ok := b.worktreeIndex[worktreeID]; ok && b.worktrees[idx].Active {
-		s := b.stateForLocked(worktreeID)
-		dbSessionID, hadHistory = b.archiveWorkingSetLocked(worktreeID, s, nil)
-		b.worktrees[idx].Active = false
-		b.broadcastLocked()
-		finished = true
+	s, idx := b.lockActiveWorktreeUpdate(worktreeID)
+	if s == nil {
+		return
 	}
+	defer s.finishUpdate()
+	dbSessionID, hadHistory := b.archiveWorkingSetLocked(worktreeID, s, nil)
+	b.worktrees[idx].Active = false
+	b.broadcastLocked()
 	dbStore := b.dbStore
 	b.mu.Unlock()
 
-	if !finished || dbStore == nil {
+	if dbStore == nil {
 		return
 	}
 
@@ -247,28 +247,34 @@ func (b *broker) closeWorktree(worktreeID string) closeOutcome {
 	return closeOK
 }
 
-// stateForLocked returns the per-worktree state, creating it for an
-// unregistered worktreeID. This keeps tests and single-worktree callers
-// ergonomic; the supervisor will registerWorktree first in real flows.
-func (b *broker) stateForLocked(worktreeID string) *worktreeState {
-	if s, ok := b.worktreeStates[worktreeID]; ok {
-		return s
+// lockActiveWorktreeUpdate returns the active state and tab index with both
+// its update slot and b.mu held, or nil with neither held. Recheck the tab after
+// waiting for SQLite work so an old update cannot use a removed state.
+func (b *broker) lockActiveWorktreeUpdate(worktreeID string) (*worktreeState, int) {
+	b.mu.Lock()
+	s := b.worktreeStates[worktreeID]
+	b.mu.Unlock()
+	if s == nil {
+		return nil, 0
 	}
-	s := &worktreeState{}
-	b.worktreeStates[worktreeID] = s
-	return s
+
+	s.update <- struct{}{}
+	b.mu.Lock()
+	idx, ok := b.worktreeIndex[worktreeID]
+	if !ok || !b.worktrees[idx].Active || b.worktreeStates[worktreeID] != s {
+		b.mu.Unlock()
+		s.finishUpdate()
+		return nil, 0
+	}
+	return s, idx
 }
 
 func (b *broker) publish(worktreeID, dot string) {
-	b.mu.Lock()
-	// A rebuild can finish after its watcher was cancelled. Check the tab
-	// under the same lock used to freeze or remove it.
-	idx, ok := b.worktreeIndex[worktreeID]
-	if !ok || !b.worktrees[idx].Active {
-		b.mu.Unlock()
+	s, _ := b.lockActiveWorktreeUpdate(worktreeID)
+	if s == nil {
 		return
 	}
-	s := b.worktreeStates[worktreeID]
+	defer s.finishUpdate()
 	if len(s.history) > 0 && s.history[len(s.history)-1].DOT == dot {
 		b.mu.Unlock()
 		return
@@ -292,24 +298,21 @@ func (b *broker) publish(worktreeID, dot string) {
 
 	b.broadcastLocked()
 	dbStore, format, runID := b.dbStore, b.format, b.runID
-	needsNewSession := dbStore != nil && s.dbSessionID == 0
 	b.mu.Unlock()
 
 	if dbStore == nil {
 		return
 	}
-	b.persistSnapshot(dbStore, worktreeID, s, needsNewSession, dot, format, sessionStart, timestamp, runID)
+	persistSnapshot(dbStore, worktreeID, s, dot, format, sessionStart, timestamp, runID)
 }
 
-// persistSnapshot writes one snapshot to the database, opening a session
-// first if this is the first snapshot of this worktree's lifetime in this
-// process. Failures are logged, never fatal — clarity watch's live
-// behavior does not depend on the database.
-func (b *broker) persistSnapshot(
+// persistSnapshot writes a snapshot with the update slot held, opening or resuming
+// a session as needed. Failures are logged and leave live history available.
+func persistSnapshot(
 	dbStore *sql.DB, worktreeID string, s *worktreeState,
-	needsNewSession bool, dot, format string, sessionStart bool, timestamp time.Time, runID int64,
+	dot, format string, sessionStart bool, timestamp time.Time, runID int64,
 ) {
-	if needsNewSession {
+	if s.dbSessionID == 0 {
 		// OpenOrResumeSession is restart hydration: if a prior process run
 		// left a session open (crash, kill, machine restart), it's a resume
 		// candidate. When dot matches that session's last recorded
@@ -320,10 +323,8 @@ func (b *broker) persistSnapshot(
 			fmt.Fprintf(os.Stderr, "open persisted session for %s: %v\n", worktreeID, err)
 			return
 		}
-		b.mu.Lock()
 		s.dbSessionID = sessionID
 		s.dbSnapshotPos = nextPosition
-		b.mu.Unlock()
 		if matched {
 			// dot is already the resumed session's last recorded snapshot —
 			// nothing new to write for this particular publish.
@@ -331,15 +332,8 @@ func (b *broker) persistSnapshot(
 		}
 	}
 
-	b.mu.Lock()
-	sessionID := s.dbSessionID
 	position := s.dbSnapshotPos
 	s.dbSnapshotPos++
-	b.mu.Unlock()
-
-	if sessionID == 0 {
-		return // opening the session above already failed and was logged
-	}
 
 	if format == "" {
 		format = "dot"
@@ -348,14 +342,17 @@ func (b *broker) persistSnapshot(
 	if sessionStart {
 		kind = "baseline"
 	}
-	if err := store.AppendSnapshot(dbStore, sessionID, position, dot, format, kind, timestamp); err != nil {
+	if err := store.AppendSnapshot(dbStore, s.dbSessionID, position, dot, format, kind, timestamp); err != nil {
 		fmt.Fprintf(os.Stderr, "persist snapshot for %s: %v\n", worktreeID, err)
 	}
 }
 
 func (b *broker) archiveWorkingSet(worktreeID string) {
-	b.mu.Lock()
-	s := b.stateForLocked(worktreeID)
+	s, _ := b.lockActiveWorktreeUpdate(worktreeID)
+	if s == nil {
+		return
+	}
+	defer s.finishUpdate()
 	b.archiveWorkingSetLocked(worktreeID, s, nil)
 	b.broadcastLocked()
 	b.mu.Unlock()
@@ -369,8 +366,11 @@ func (b *broker) archiveWorkingSetWithCommitHistory(worktreeID string, commitHis
 	if len(commitHistory) == 0 {
 		return
 	}
-	b.mu.Lock()
-	s := b.stateForLocked(worktreeID)
+	s, _ := b.lockActiveWorktreeUpdate(worktreeID)
+	if s == nil {
+		return
+	}
+	defer s.finishUpdate()
 	dbSessionID, hadHistory := b.archiveWorkingSetLocked(worktreeID, s, commitHistory)
 	b.broadcastLocked()
 	dbStore := b.dbStore
@@ -389,9 +389,8 @@ func (b *broker) archiveWorkingSetWithCommitHistory(worktreeID string, commitHis
 }
 
 // archiveWorkingSetLocked returns the persisted session id that was open
-// (0 if none) and whether there was anything to archive. The caller — which
-// holds b.mu across this call — must release the lock before actually
-// persisting the close, since it's an I/O call.
+// (0 if none) and whether there was anything to archive. The caller holds
+// the update slot and b.mu, then releases b.mu before persisting the close.
 func (b *broker) archiveWorkingSetLocked(worktreeID string, s *worktreeState, commitHistory []vcs.CommitSummary) (dbSessionID int64, hadHistory bool) {
 	if len(s.history) > 0 {
 		archivedSnapshots := make([]protocol.GraphSnapshot, len(s.history))
@@ -417,8 +416,11 @@ func (b *broker) archiveWorkingSetLocked(worktreeID string, s *worktreeState, co
 }
 
 func (b *broker) clearWorkingSet(worktreeID string) {
-	b.mu.Lock()
-	s := b.stateForLocked(worktreeID)
+	s, _ := b.lockActiveWorktreeUpdate(worktreeID)
+	if s == nil {
+		return
+	}
+	defer s.finishUpdate()
 	if len(s.history) == 0 && s.hasState {
 		b.mu.Unlock()
 		return
