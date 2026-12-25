@@ -1,0 +1,49 @@
+type Count: int
+type Disk: clean | dirty
+type Boundary: unchanged | newCommit
+type Disposition: open | committed | discarded
+type Operation: stop | commit | discard | editAgain | restart | poll
+type Trace: list<Operation>
+type State: (disk: Disk, boundary: Boundary, working: Count, archived: Count, commits: Count, disposition: Disposition)
+type View: (working: Count, archived: Count, commits: Count, disposition: Disposition)
+
+let initial: State = (disk = dirty, boundary = unchanged, working = 1, archived = 0, commits = 0, disposition = open)
+
+fn restartWatcher(state: State): State {
+  return match state.boundary {
+    newCommit => match state.disk {
+      clean => (state with working = 0, archived = 1, commits = 1, disposition = committed)
+      dirty => (state with working = 1, archived = 1, commits = 1, disposition = committed)
+    }
+    unchanged => match state.disk {
+      clean => (state with working = 0, disposition = discarded)
+      dirty => state
+    }
+  }
+}
+
+entry fn observe(trace: Trace): View {
+  let state: State = for operation in trace with history = initial {
+    match operation {
+      stop => history
+      commit => (history with disk = clean, boundary = newCommit)
+      discard => (history with disk = clean)
+      editAgain => (history with disk = dirty)
+      restart => restartWatcher(history)
+      poll => history
+    }
+  }
+  return (working = state.working, archived = state.archived, commits = state.commits, disposition = state.disposition)
+}
+
+test archivesCommitMadeWhileWatcherWasStopped {
+  observe([stop, commit, restart, poll])
+}
+
+test clearsDiscardedEditsWithoutACommit {
+  observe([stop, discard, restart, poll])
+}
+
+test keepsPostCommitEditInNewWorkingSet {
+  observe([stop, commit, editAgain, restart, poll])
+}

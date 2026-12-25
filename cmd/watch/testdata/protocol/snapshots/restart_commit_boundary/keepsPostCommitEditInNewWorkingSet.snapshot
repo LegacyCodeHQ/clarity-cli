@@ -1,0 +1,3 @@
+test keepsPostCommitEditInNewWorkingSet
+  observe([stop, commit, editAgain, restart, poll])
+  returns (working = 1, archived = 1, commits = 1, disposition = committed)
