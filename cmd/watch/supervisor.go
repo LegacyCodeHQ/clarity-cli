@@ -59,13 +59,7 @@ func planInitialWorktrees(cwd string) ([]protocol.WorktreeDescriptor, error) {
 		return nil, err
 	}
 
-	descriptors := []protocol.WorktreeDescriptor{{
-		ID:     mainWorktreeID,
-		Path:   root,
-		Label:  mainRepoLabel(root, mainBranch(worktrees)),
-		Kind:   protocol.WorktreeKindMain,
-		Active: true,
-	}}
+	descriptors := []protocol.WorktreeDescriptor{descriptorForMain(root, mainBranch(worktrees))}
 	for _, w := range worktrees {
 		if w.Kind == git.WorktreeKindMain {
 			continue
@@ -76,6 +70,16 @@ func planInitialWorktrees(cwd string) ([]protocol.WorktreeDescriptor, error) {
 		descriptors = append(descriptors, descriptorForLinked(w))
 	}
 	return descriptors, nil
+}
+
+func descriptorForMain(path, branch string) protocol.WorktreeDescriptor {
+	return protocol.WorktreeDescriptor{
+		ID:     mainWorktreeID,
+		Path:   path,
+		Label:  mainRepoLabel(path, branch),
+		Kind:   protocol.WorktreeKindMain,
+		Active: true,
+	}
 }
 
 func descriptorForLinked(w git.Worktree) protocol.WorktreeDescriptor {
@@ -115,20 +119,21 @@ func runSupervisor(ctx context.Context, cwd string, opts *watchOptions, b *broke
 		opts:      opts,
 		formatter: formatter,
 		rootPath:  descriptors[0].Path,
-		watchers:  make(map[string]context.CancelFunc),
+		watchers:  make(map[string]*worktreeWatch),
 	}
 
 	// Install the meta-watcher BEFORE spawning initial watchers so a
 	// `git worktree add` racing with startup is never missed.
+	changed := make(chan struct{}, 1)
 	var metaDone <-chan struct{}
 	// Meta-watching is best-effort; if the common dir can't be resolved or the
-	// watcher fails, fall back to running without it.
+	// watcher fails, the periodic scan still discovers or restarts watchers.
 	if commonDir, err := git.GetCommonDir(cwd); err == nil {
 		sup.commonDir = commonDir
 		ready := make(chan struct{})
 		done := make(chan struct{})
 		go func() {
-			_ = sup.runMetaWatcher(ctx, ready)
+			_ = sup.runMetaWatcher(ctx, ready, changed)
 			close(done)
 		}()
 		<-ready
@@ -139,12 +144,28 @@ func runSupervisor(ctx context.Context, cwd string, opts *watchOptions, b *broke
 		sup.spawnWatcher(ctx, desc)
 	}
 
-	<-ctx.Done()
-	sup.shutdown()
-	if metaDone != nil {
-		<-metaDone
+	ticker := time.NewTicker(worktreeReconcileInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			sup.shutdown()
+			if metaDone != nil {
+				<-metaDone
+			}
+			return nil
+		case <-changed:
+			sup.reconcileWorktrees(ctx)
+		case <-ticker.C:
+			sup.reconcileWorktrees(ctx)
+		}
 	}
-	return nil
+}
+
+type worktreeWatcher func(context.Context, string, string, *watchOptions, *broker, formatters.Formatter) error
+
+type worktreeWatch struct {
+	cancel context.CancelFunc
 }
 
 type supervisor struct {
@@ -153,28 +174,35 @@ type supervisor struct {
 	formatter formatters.Formatter
 	commonDir string
 	rootPath  string
+	watch     worktreeWatcher
 
 	mu       sync.Mutex
-	watchers map[string]context.CancelFunc // worktreeID -> cancel
+	watchers map[string]*worktreeWatch // nil for a known worktree whose watcher exited
 }
 
 func (s *supervisor) spawnWatcher(parent context.Context, desc protocol.WorktreeDescriptor) {
 	if !pathExists(desc.Path) {
 		return
 	}
-	s.b.registerWorktree(desc)
 	wctx, cancel := context.WithCancel(parent)
+	current := &worktreeWatch{cancel: cancel}
 	s.mu.Lock()
-	s.watchers[desc.ID] = cancel
+	if parent.Err() != nil || s.watchers[desc.ID] != nil {
+		s.mu.Unlock()
+		cancel()
+		return
+	}
+	s.watchers[desc.ID] = current
 	s.mu.Unlock()
+	s.b.registerWorktree(desc)
+	watch := s.watch
+	if watch == nil {
+		watch = watchAndRebuild
+	}
 	go func() {
-		if err := watchAndRebuild(wctx, desc.ID, desc.Path, s.opts, s.b, s.formatter); err != nil {
-			if !pathExists(desc.Path) {
-				s.finishWatcher(desc.ID)
-				return
-			}
-			fmt.Fprintf(os.Stderr, "watcher %s exited: %v\n", desc.ID, err)
-		}
+		defer cancel()
+		err := watch(wctx, desc.ID, desc.Path, s.opts, s.b, s.formatter)
+		s.watcherExited(wctx, desc, current, err)
 	}()
 	// Seed an initial graph so the tab has content immediately.
 	if !pathExists(desc.Path) {
@@ -184,17 +212,40 @@ func (s *supervisor) spawnWatcher(parent context.Context, desc protocol.Worktree
 	publishCurrentGraph(desc.ID, desc.Path, s.opts, s.b, s.formatter)
 }
 
+func (s *supervisor) watcherExited(ctx context.Context, desc protocol.WorktreeDescriptor, current *worktreeWatch, err error) {
+	missing := !pathExists(desc.Path)
+	s.mu.Lock()
+	if ctx.Err() != nil || s.watchers[desc.ID] != current {
+		s.mu.Unlock()
+		return
+	}
+	if missing {
+		delete(s.watchers, desc.ID)
+	} else {
+		s.watchers[desc.ID] = nil
+	}
+	s.mu.Unlock()
+	if missing {
+		s.b.markWorktreeFinished(desc.ID)
+	} else if err != nil {
+		fmt.Fprintf(os.Stderr, "watcher %s exited: %v\n", desc.ID, err)
+	}
+}
+
 // finishWatcher stops monitoring a worktree whose git working tree was removed
 // but keeps its tab: the file watcher is cancelled while the broker flips the
 // tab to inactive and preserves its snapshot history. The tab survives as a
 // frozen, read-only record until the user closes it (see broker.closeWorktree).
 func (s *supervisor) finishWatcher(worktreeID string) {
 	s.mu.Lock()
-	cancel, ok := s.watchers[worktreeID]
+	current, ok := s.watchers[worktreeID]
 	delete(s.watchers, worktreeID)
 	s.mu.Unlock()
-	if ok {
-		cancel()
+	if !ok {
+		return
+	}
+	if current != nil {
+		current.cancel()
 	}
 	s.b.markWorktreeFinished(worktreeID)
 }
@@ -202,10 +253,12 @@ func (s *supervisor) finishWatcher(worktreeID string) {
 func (s *supervisor) shutdown() {
 	s.mu.Lock()
 	cancels := make([]context.CancelFunc, 0, len(s.watchers))
-	for _, c := range s.watchers {
-		cancels = append(cancels, c)
+	for _, current := range s.watchers {
+		if current != nil {
+			cancels = append(cancels, current.cancel)
+		}
 	}
-	s.watchers = make(map[string]context.CancelFunc)
+	clear(s.watchers)
 	s.mu.Unlock()
 	for _, c := range cancels {
 		c()
@@ -216,10 +269,10 @@ func (s *supervisor) shutdown() {
 // there — `git worktree add`, `remove`, or `move` — is treated as a bare trigger
 // to reconcile: the watch carries no per-event logic, since `git worktree list`
 // (via reconcileWorktrees) is the single source of truth for the tab set. A
-// periodic tick backstops dropped fsnotify events.
+// periodic tick in runSupervisor backstops dropped fsnotify events.
 // `ready` is closed once the fsnotify watch is in place, so callers can
 // sequence work that must not race with the watch installation.
-func (s *supervisor) runMetaWatcher(ctx context.Context, ready chan<- struct{}) error {
+func (s *supervisor) runMetaWatcher(ctx context.Context, ready, changed chan<- struct{}) error {
 	closeReady := func() {
 		if ready != nil {
 			close(ready)
@@ -245,9 +298,6 @@ func (s *supervisor) runMetaWatcher(ctx context.Context, ready chan<- struct{}) 
 
 	// The watch is installed; let startup proceed.
 	closeReady()
-	reconcileTicker := time.NewTicker(worktreeReconcileInterval)
-	defer reconcileTicker.Stop()
-
 	for {
 		select {
 		case <-ctx.Done():
@@ -256,7 +306,10 @@ func (s *supervisor) runMetaWatcher(ctx context.Context, ready chan<- struct{}) 
 			if !ok {
 				return nil
 			}
-			s.reconcileWorktrees(ctx)
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
 		case err, ok := <-watcher.Errors:
 			if !ok {
 				return nil
@@ -269,8 +322,6 @@ func (s *supervisor) runMetaWatcher(ctx context.Context, ready chan<- struct{}) 
 				continue
 			}
 			fmt.Fprintf(os.Stderr, "meta-watcher error: %v\n", err)
-		case <-reconcileTicker.C:
-			s.reconcileWorktrees(ctx)
 		}
 	}
 }
@@ -284,25 +335,21 @@ func (s *supervisor) reconcileWorktrees(ctx context.Context) {
 
 	seen := make(map[string]bool)
 	for _, w := range worktrees {
-		if w.Kind == git.WorktreeKindMain || !pathExists(w.Path) {
+		if !pathExists(w.Path) {
+			continue
+		}
+		if w.Kind == git.WorktreeKindMain {
+			s.spawnWatcher(ctx, descriptorForMain(w.Path, w.Branch))
 			continue
 		}
 		desc := descriptorForLinked(w)
 		seen[desc.ID] = true
-		if !s.hasWatcher(desc.ID) {
-			s.spawnWatcher(ctx, desc)
-		}
+		s.spawnWatcher(ctx, desc)
 	}
 
 	for _, worktreeID := range s.linkedWatchersMissingFrom(seen) {
 		s.finishWatcher(worktreeID)
 	}
-}
-
-func (s *supervisor) hasWatcher(worktreeID string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.watchers[worktreeID] != nil
 }
 
 func (s *supervisor) linkedWatchersMissingFrom(seen map[string]bool) []string {

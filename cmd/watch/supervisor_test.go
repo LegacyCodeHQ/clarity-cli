@@ -167,7 +167,7 @@ func TestSupervisor_ReconcileDiscoversWorktreeWithoutFsnotify(t *testing.T) {
 		opts:      &watchOptions{},
 		formatter: formatter,
 		rootPath:  repo,
-		watchers:  make(map[string]context.CancelFunc),
+		watchers:  make(map[string]*worktreeWatch),
 	}
 
 	// Added with no fsnotify meta-watcher in the picture, so only an explicit
@@ -274,7 +274,7 @@ func TestSupervisor_VanishedWorktreeSelfFinishes(t *testing.T) {
 		b:         b,
 		opts:      &watchOptions{},
 		formatter: formatter,
-		watchers:  make(map[string]context.CancelFunc),
+		watchers:  make(map[string]*worktreeWatch),
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())

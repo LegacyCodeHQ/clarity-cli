@@ -7,22 +7,23 @@ op Graph: ==
 type Runner: running | stopped
 type Tab: active | frozen
 type Disk: present | missing
-type Operation: fail | closeStream | edit | removeWorktree | reconcile
+type Operation: fail | closeStream | edit | editAgain | quiet | removeWorktree | reconcile
 type Operations: list<Operation>
 type State: (runner: Runner, tab: Tab, disk: Disk, source: Graph, latest: Graph, starts: Count, working: Count, archived: Count)
 type View: (starts: Count, working: Count, archived: Count, tab: Tab, latest: Graph)
 
 let graphA: Graph = 1
 let graphB: Graph = 2
+let graphC: Graph = 3
 let initial: State = (runner = running, tab = active, disk = present, source = graphA, latest = graphA, starts = 1, working = 1, archived = 0)
 
-fn restart(state: State): State {
+fn rebuild(state: State): State {
   let working: Count = if state.source == state.latest {
     state.working
   } else {
     state.working + 1
   }
-  return (state with runner = running, latest = state.source, starts = state.starts + 1, working = working)
+  return (state with latest = state.source, working = working)
 }
 
 fn reconcileWorktree(state: State): State {
@@ -32,7 +33,7 @@ fn reconcileWorktree(state: State): State {
       missing => (state with runner = stopped, tab = frozen, working = 0, archived = state.working)
       present => match state.runner {
         running => state
-        stopped => restart(state)
+        stopped => rebuild((state with runner = running, starts = state.starts + 1))
       }
     }
   }
@@ -44,6 +45,11 @@ entry fn observe(operations: Operations): View {
       fail => (watch with runner = stopped)
       closeStream => (watch with runner = stopped)
       edit => (watch with source = graphB)
+      editAgain => (watch with source = graphC)
+      quiet => match watch.runner {
+        running => rebuild(watch)
+        stopped => watch
+      }
       removeWorktree => (watch with disk = missing)
       reconcile => reconcileWorktree(watch)
     }
@@ -73,4 +79,8 @@ test removedWorktreeFreezes {
 
 test removalAfterExitFreezesInsteadOfRestarting {
   observe([fail, removeWorktree, reconcile, reconcile])
+}
+
+test replacementHandlesLaterWrites {
+  observe([fail, edit, reconcile, editAgain, quiet])
 }

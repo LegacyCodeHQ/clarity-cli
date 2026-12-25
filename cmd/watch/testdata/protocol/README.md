@@ -83,3 +83,18 @@ buttermilk check cmd/watch/testdata/protocol/persisted_archive.bm
 buttermilk test cmd/watch/testdata/protocol/persisted_archive.bm
 go test ./cmd/watch -run '^TestWatchPersistedArchiveModel$'
 ```
+
+## Watcher restart
+
+`watcher_restart.bm` models an existing worktree whose watcher exits, and a
+worktree that is removed from disk. The Go replay injects watcher exits in a
+real Git repository and runs supervisor reconciliation. It checks that one
+replacement watcher preserves the existing timeline, picks up an edit made
+while watching was stopped, and handles later writes. A removed worktree
+keeps its archived timeline and is never restarted by reconciliation.
+
+```sh
+buttermilk check cmd/watch/testdata/protocol/watcher_restart.bm
+buttermilk test cmd/watch/testdata/protocol/watcher_restart.bm
+go test ./cmd/watch -run '^TestWatchSupervisorRestartModel$'
+```
