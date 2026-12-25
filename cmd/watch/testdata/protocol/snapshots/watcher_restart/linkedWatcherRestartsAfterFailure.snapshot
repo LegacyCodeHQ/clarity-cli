@@ -1,0 +1,3 @@
+test linkedWatcherRestartsAfterFailure
+  observe([fail, edit, reconcile, reconcile])
+  returns (starts = 2, working = 2, archived = 0, tab = active, latest = 2)

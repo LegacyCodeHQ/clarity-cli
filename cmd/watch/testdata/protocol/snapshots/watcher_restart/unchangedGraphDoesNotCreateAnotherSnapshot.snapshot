@@ -1,0 +1,3 @@
+test unchangedGraphDoesNotCreateAnotherSnapshot
+  observe([fail, reconcile])
+  returns (starts = 2, working = 1, archived = 0, tab = active, latest = 1)

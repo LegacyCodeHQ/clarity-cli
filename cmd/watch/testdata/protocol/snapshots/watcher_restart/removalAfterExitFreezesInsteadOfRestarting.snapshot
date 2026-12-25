@@ -1,0 +1,3 @@
+test removalAfterExitFreezesInsteadOfRestarting
+  observe([fail, removeWorktree, reconcile, reconcile])
+  returns (starts = 1, working = 0, archived = 1, tab = frozen, latest = 1)

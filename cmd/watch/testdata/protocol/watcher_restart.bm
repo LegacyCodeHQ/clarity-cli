@@ -1,0 +1,76 @@
+type Count: int
+op Count: +
+
+type Graph: int
+op Graph: ==
+
+type Runner: running | stopped
+type Tab: active | frozen
+type Disk: present | missing
+type Operation: fail | closeStream | edit | removeWorktree | reconcile
+type Operations: list<Operation>
+type State: (runner: Runner, tab: Tab, disk: Disk, source: Graph, latest: Graph, starts: Count, working: Count, archived: Count)
+type View: (starts: Count, working: Count, archived: Count, tab: Tab, latest: Graph)
+
+let graphA: Graph = 1
+let graphB: Graph = 2
+let initial: State = (runner = running, tab = active, disk = present, source = graphA, latest = graphA, starts = 1, working = 1, archived = 0)
+
+fn restart(state: State): State {
+  let working: Count = if state.source == state.latest {
+    state.working
+  } else {
+    state.working + 1
+  }
+  return (state with runner = running, latest = state.source, starts = state.starts + 1, working = working)
+}
+
+fn reconcileWorktree(state: State): State {
+  return match state.tab {
+    frozen => state
+    active => match state.disk {
+      missing => (state with runner = stopped, tab = frozen, working = 0, archived = state.working)
+      present => match state.runner {
+        running => state
+        stopped => restart(state)
+      }
+    }
+  }
+}
+
+entry fn observe(operations: Operations): View {
+  let state: State = for operation in operations with watch = initial {
+    match operation {
+      fail => (watch with runner = stopped)
+      closeStream => (watch with runner = stopped)
+      edit => (watch with source = graphB)
+      removeWorktree => (watch with disk = missing)
+      reconcile => reconcileWorktree(watch)
+    }
+  }
+  return (starts = state.starts, working = state.working, archived = state.archived, tab = state.tab, latest = state.latest)
+}
+
+test linkedWatcherRestartsAfterFailure {
+  observe([fail, edit, reconcile, reconcile])
+}
+
+test mainWatcherRestartsAfterFailure {
+  observe([fail, edit, reconcile, reconcile])
+}
+
+test closedStreamAlsoRestarts {
+  observe([closeStream, edit, reconcile])
+}
+
+test unchangedGraphDoesNotCreateAnotherSnapshot {
+  observe([fail, reconcile])
+}
+
+test removedWorktreeFreezes {
+  observe([removeWorktree, reconcile, reconcile])
+}
+
+test removalAfterExitFreezesInsteadOfRestarting {
+  observe([fail, removeWorktree, reconcile, reconcile])
+}
