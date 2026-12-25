@@ -1,29 +1,44 @@
 type Count: int
-type Evidence: unknown | exactMatch
+type Evidence: unchanged | unknown | exactMatch
 type Disposition: open | committed | stale
-type Operation: stop | commitWatched | discardThenCommitOther | commitDifferentContent | commitOnAnotherBranch | commitThenAnother | seed
+type Disk: clean | dirty
+type Operation: stop | commitWatched | discardThenCommitOther | commitDifferentContent | commitOnAnotherBranch | commitThenAnother | editAfterCommit | editWithSameGraph | seed
 type Trace: list<Operation>
-type State: (evidence: Evidence, disposition: Disposition, commits: Count)
+type State: (evidence: Evidence, disk: Disk, disposition: Disposition, commits: Count, sessions: Count, live: Count)
 type View: (sessions: Count, saved: Count, live: Count, commits: Count, disposition: Disposition)
 
-let initial: State = (evidence = unknown, disposition = open, commits = 0)
+let initial: State = (evidence = unchanged, disk = dirty, disposition = open, commits = 0, sessions = 1, live = 0)
+
+fn seedGraph(state: State): State {
+  return match state.disk {
+    clean => match state.evidence {
+      exactMatch => (state with disposition = committed, commits = 1)
+      unknown => (state with disposition = stale)
+      unchanged => state
+    }
+    dirty => match state.evidence {
+      exactMatch => (state with disposition = committed, commits = 1, sessions = 2, live = 1)
+      unknown => (state with disposition = stale, sessions = 2, live = 1)
+      unchanged => (state with live = 1)
+    }
+  }
+}
 
 entry fn observe(trace: Trace): View {
   let state: State = for operation in trace with history = initial {
     match operation {
       stop => history
-      commitWatched => (history with evidence = exactMatch)
-      discardThenCommitOther => (history with evidence = unknown)
-      commitDifferentContent => (history with evidence = unknown)
-      commitOnAnotherBranch => (history with evidence = unknown)
-      commitThenAnother => (history with evidence = unknown)
-      seed => match history.evidence {
-        exactMatch => (history with disposition = committed, commits = 1)
-        unknown => (history with disposition = stale)
-      }
+      commitWatched => (history with evidence = exactMatch, disk = clean)
+      discardThenCommitOther => (history with evidence = unknown, disk = clean)
+      commitDifferentContent => (history with evidence = unknown, disk = clean)
+      commitOnAnotherBranch => (history with evidence = unknown, disk = clean)
+      commitThenAnother => (history with evidence = unknown, disk = clean)
+      editAfterCommit => (history with disk = dirty)
+      editWithSameGraph => (history with disk = dirty)
+      seed => seedGraph(history)
     }
   }
-  return (sessions = 1, saved = 1, live = 0, commits = state.commits, disposition = state.disposition)
+  return (sessions = state.sessions, saved = 1, live = state.live, commits = state.commits, disposition = state.disposition)
 }
 
 test exactCommitOnSameBranch {
@@ -44,4 +59,20 @@ test matchingCommitOnAnotherBranch {
 
 test matchingCommitFollowedByAnotherCommit {
   observe([stop, commitWatched, commitThenAnother, seed])
+}
+
+test exactCommitWithNewDirtyGraph {
+  observe([stop, commitWatched, editAfterCommit, seed, seed])
+}
+
+test exactCommitWithNewEditAndSameGraph {
+  observe([stop, commitWatched, editWithSameGraph, seed, seed])
+}
+
+test unrelatedCommitWithNewDirtyGraph {
+  observe([stop, discardThenCommitOther, editAfterCommit, seed])
+}
+
+test unchangedDirtyWorktreeResumes {
+  observe([stop, seed])
 }

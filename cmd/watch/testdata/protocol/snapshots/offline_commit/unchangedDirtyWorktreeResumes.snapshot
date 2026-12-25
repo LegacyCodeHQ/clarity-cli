@@ -1,0 +1,3 @@
+test unchangedDirtyWorktreeResumes
+  observe([stop, seed])
+  returns (sessions = 1, saved = 1, live = 1, commits = 0, disposition = open)
