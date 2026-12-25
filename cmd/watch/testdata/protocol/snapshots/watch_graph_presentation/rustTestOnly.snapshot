@@ -1,0 +1,3 @@
+test rustTestOnly
+  rust([addTest])
+  returns (source = (marker = plain, plus = 0, minus = 0), phantom = (marker = plain, plus = 2, minus = 0), edge = testToSource)

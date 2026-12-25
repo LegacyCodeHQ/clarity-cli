@@ -1,0 +1,3 @@
+test colorMinorityFilesShareTheirTypeFill
+  colors([jsFile, jsFile, pyFile, pyFile, tsFile, tsFile, tsTest])
+  returns (dot = (js = palette, py = palette, ts = neutral, testFile = testGreen), mermaid = (js = defaultFill, py = defaultFill, ts = neutral, testFile = testGreen))

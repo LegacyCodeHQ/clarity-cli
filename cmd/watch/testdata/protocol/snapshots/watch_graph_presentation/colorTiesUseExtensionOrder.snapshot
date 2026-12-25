@@ -1,0 +1,3 @@
+test colorTiesUseExtensionOrder
+  colors([tsFile, tsTest, pyFile, pyFile, jsFile, jsFile])
+  returns (dot = (js = neutral, py = palette, ts = palette, testFile = testGreen), mermaid = (js = neutral, py = defaultFill, ts = defaultFill, testFile = testGreen))

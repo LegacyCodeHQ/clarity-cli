@@ -1,0 +1,3 @@
+test rustSplitsProductionAndTestDeletions
+  rust([changeProd, removeTest])
+  returns (source = (marker = plain, plus = 1, minus = 1), phantom = (marker = plain, plus = 0, minus = 2), edge = testToSource)

@@ -1,0 +1,120 @@
+type Count: int
+op Count: +
+op Count: >=, >
+type ColorInput: jsFile | pyFile | tsFile | tsTest
+type ColorInputs: list<ColorInput>
+type Counts: (js: Count, py: Count, ts: Count)
+type Fill: neutral | palette | defaultFill | testGreen
+type FileType: js | py | ts
+type Colors: (js: Fill, py: Fill, ts: Fill, testFile: Fill)
+type ColorView: (dot: Colors, mermaid: Colors)
+
+fn fills(dominant: FileType, minority: Fill): Colors {
+  return match dominant {
+    js => (js = neutral, py = minority, ts = minority, testFile = testGreen)
+    py => (js = minority, py = neutral, ts = minority, testFile = testGreen)
+    ts => (js = minority, py = minority, ts = neutral, testFile = testGreen)
+  }
+}
+
+entry fn colors(files: ColorInputs): ColorView {
+  let counts: Counts = for file in files with counts = (js = 0, py = 0, ts = 0) {
+    match file {
+      jsFile => (counts with js = counts.js + 1)
+      pyFile => (counts with py = counts.py + 1)
+      tsFile => (counts with ts = counts.ts + 1)
+      tsTest => (counts with ts = counts.ts + 1)
+    }
+  }
+  let dominant: FileType = if counts.js >= counts.py and counts.js >= counts.ts {
+    js
+  } else if counts.py >= counts.ts {
+    py
+  } else {
+    ts
+  }
+  return (dot = fills(dominant, palette), mermaid = fills(dominant, defaultFill))
+}
+
+type Change: added | edited | deleted
+type Marker: sprout | plain | trash | absent
+type Label: (marker: Marker, plus: Count, minus: Count)
+type Link: historical | noLink
+type Changes: list<Change>
+type FileView: (addedFile: Label, editedFile: Label, deletedFile: Label, link: Link)
+
+let absentLabel: Label = (marker = absent, plus = 0, minus = 0)
+
+entry fn lifecycle(changes: Changes): FileView {
+  let initial: FileView = (addedFile = absentLabel, editedFile = absentLabel, deletedFile = absentLabel, link = noLink)
+  return for change in changes with view = initial {
+    match change {
+      added => (view with addedFile = (marker = sprout, plus = 1, minus = 0))
+      edited => (view with editedFile = (marker = plain, plus = 1, minus = 1))
+      deleted => (view with deletedFile = (marker = trash, plus = 0, minus = 2), link = historical)
+    }
+  }
+}
+
+type RustEdit: changeProd | addTest | removeTest | suppressPhantom
+type RustEdits: list<RustEdit>
+type Churn: (plus: Count, minus: Count)
+type PhantomEdge: noPhantomEdge | testToSource
+type PhantomMode: split | combined
+op PhantomMode: ==
+type RustState: (prod: Churn, tests: Churn, mode: PhantomMode)
+type RustView: (source: Label, phantom: Label, edge: PhantomEdge)
+
+entry fn rust(edits: RustEdits): RustView {
+  let state: RustState = for edit in edits with state = (prod = (plus = 0, minus = 0), tests = (plus = 0, minus = 0), mode = split) {
+    match edit {
+      changeProd => (state with prod = (plus = 1, minus = 1))
+      addTest => (state with tests = (state.tests with plus = 2))
+      removeTest => (state with tests = (state.tests with minus = 2))
+      suppressPhantom => (state with mode = combined)
+    }
+  }
+  return if state.mode == combined {
+    (source = (marker = plain, plus = state.prod.plus + state.tests.plus, minus = state.prod.minus + state.tests.minus), phantom = absentLabel, edge = noPhantomEdge)
+  } else {
+    let source: Label = (marker = plain, plus = state.prod.plus, minus = state.prod.minus)
+    let testChurn: Count = state.tests.plus + state.tests.minus
+    if testChurn > 0 {
+      (source = source, phantom = (marker = plain, plus = state.tests.plus, minus = state.tests.minus), edge = testToSource)
+    } else {
+      (source = source, phantom = absentLabel, edge = noPhantomEdge)
+    }
+  }
+}
+
+test colorMinorityFilesShareTheirTypeFill {
+  colors([jsFile, jsFile, pyFile, pyFile, tsFile, tsFile, tsTest])
+}
+
+test colorTiesUseExtensionOrder {
+  colors([tsFile, tsTest, pyFile, pyFile, jsFile, jsFile])
+}
+
+test colorTestsStayGreenWhenTheirTypeIsMinority {
+  colors([jsFile, pyFile, pyFile, pyFile, tsFile, tsTest])
+}
+
+test fileLifecycleRetainsDeletedDependency {
+  lifecycle([added, edited, deleted])
+}
+
+test rustProductionOnly {
+  rust([changeProd])
+}
+
+test rustTestOnly {
+  rust([addTest])
+}
+
+test rustSplitsProductionAndTestDeletions {
+  rust([changeProd, removeTest])
+}
+
+test rustSuppressionKeepsAllChurnOnSource {
+  rust([changeProd, addTest, suppressPhantom])
+}

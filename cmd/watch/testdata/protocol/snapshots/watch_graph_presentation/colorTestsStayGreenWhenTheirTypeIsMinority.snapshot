@@ -1,0 +1,3 @@
+test colorTestsStayGreenWhenTheirTypeIsMinority
+  colors([jsFile, pyFile, pyFile, pyFile, tsFile, tsTest])
+  returns (dot = (js = palette, py = neutral, ts = palette, testFile = testGreen), mermaid = (js = defaultFill, py = neutral, ts = defaultFill, testFile = testGreen))
