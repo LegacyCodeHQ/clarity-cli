@@ -1,0 +1,3 @@
+test failedStartupWaitsForTheDebouncedRetry
+  observe([failNextBuild, seed, poll])
+  returns (published = 0, builds = 1)

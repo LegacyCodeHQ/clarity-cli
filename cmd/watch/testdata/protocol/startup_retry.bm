@@ -1,0 +1,54 @@
+type Count: int
+op Count: +
+
+type Rebuild: idle | retry | pending
+type SourceRead: available | missing
+type Operation: seed | failNextBuild | poll | quiet
+type Trace: list<Operation>
+type State: (published: Count, builds: Count, rebuild: Rebuild, sourceRead: SourceRead)
+type View: (published: Count, builds: Count)
+
+let initial: State = (published = 0, builds = 0, rebuild = idle, sourceRead = available)
+
+fn build(state: State): State {
+  return match state.sourceRead {
+    available => (state with published = 1, builds = state.builds + 1, rebuild = idle)
+    missing => (state with builds = state.builds + 1, rebuild = retry, sourceRead = available)
+  }
+}
+
+entry fn observe(trace: Trace): View {
+  let state: State = for operation in trace with watch = initial {
+    match operation {
+      seed => build(watch)
+      failNextBuild => (watch with sourceRead = missing)
+      poll => match watch.rebuild {
+        retry => (watch with rebuild = pending)
+        idle => watch
+        pending => watch
+      }
+      quiet => match watch.rebuild {
+        pending => build(watch)
+        idle => watch
+        retry => watch
+      }
+    }
+  }
+  return (published = state.published, builds = state.builds)
+}
+
+test healthyStartupBuildsOnce {
+  observe([seed, poll, quiet, poll, quiet])
+}
+
+test failedStartupWaitsForTheDebouncedRetry {
+  observe([failNextBuild, seed, poll])
+}
+
+test failedStartupRecoversOnUnchangedPoll {
+  observe([failNextBuild, seed, poll, quiet, poll, quiet])
+}
+
+test startupRecoversAfterTwoMissingSourceFailures {
+  observe([failNextBuild, seed, poll, failNextBuild, quiet, poll, quiet])
+}

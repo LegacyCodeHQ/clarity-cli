@@ -1,0 +1,3 @@
+test failedStartupRecoversOnUnchangedPoll
+  observe([failNextBuild, seed, poll, quiet, poll, quiet])
+  returns (published = 1, builds = 2)
