@@ -10,7 +10,7 @@ const unbornHeadSignature = "(unborn)"
 // GetRepositoryStateSignature returns a compact signature of repository state.
 // It includes HEAD and porcelain status so callers can detect commit/index/worktree transitions.
 func GetRepositoryStateSignature(repoPath string) (string, error) {
-	head, err := getHEADSignature(repoPath)
+	head, err := GetHEADSignature(repoPath)
 	if err != nil {
 		return "", err
 	}
@@ -23,7 +23,8 @@ func GetRepositoryStateSignature(repoPath string) (string, error) {
 	return fmt.Sprintf("%s\n%s", head, strings.TrimSpace(string(status))), nil
 }
 
-func getHEADSignature(repoPath string) (string, error) {
+// GetHEADSignature returns the full HEAD commit hash or the unborn HEAD marker.
+func GetHEADSignature(repoPath string) (string, error) {
 	head, stderr, err := runGitCommand(repoPath, "rev-parse", "--verify", "HEAD")
 	if err == nil {
 		return strings.TrimSpace(string(head)), nil

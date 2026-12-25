@@ -50,3 +50,18 @@ buttermilk check cmd/watch/testdata/protocol/overflow.bm
 buttermilk test cmd/watch/testdata/protocol/overflow.bm
 go test ./cmd/watch -run '^TestWatchOverflowModel$'
 ```
+
+## Commit boundaries
+
+`commit_boundary.bm` models a working snapshot as Git HEAD advances. The Go
+replay makes a real commit in a temporary repository and uses a controlled
+clock to exercise both timer orderings. It checks that the archive contains
+the original snapshot and commit hash exactly once, that a clean tree without
+a commit discards its working graph, and that an edit after the commit belongs
+to the next working set.
+
+```sh
+buttermilk check cmd/watch/testdata/protocol/commit_boundary.bm
+buttermilk test cmd/watch/testdata/protocol/commit_boundary.bm
+go test ./cmd/watch -run '^TestWatchCommitBoundaryModel$'
+```

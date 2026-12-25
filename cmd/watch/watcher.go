@@ -69,6 +69,39 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 		}
 		fmt.Fprintf(os.Stderr, "git state read error: %v\n", err)
 	}
+	observeHEAD := func(headSig string) error {
+		if headSig == "" || headSig == lastHeadSig {
+			return nil
+		}
+		commitHistory, err := git.GetCommitHistory(worktreePath, lastHeadSig, headSig)
+		if err != nil {
+			return err
+		}
+		b.archiveWorkingSetWithCommitHistory(worktreeID, commitHistory)
+		lastHeadSig = headSig
+		return nil
+	}
+	confirmGraphHEAD := func() bool {
+		headSig, err := git.GetHEADSignature(worktreePath)
+		if err == nil && headSig == lastHeadSig {
+			return true
+		}
+		if err == nil {
+			err = observeHEAD(headSig)
+		}
+		if err != nil {
+			if !finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
+				fmt.Fprintf(os.Stderr, "git HEAD check before graph update failed: %v\n", err)
+			}
+			// A successful poll must retry even if Git status is unchanged.
+			lastGitStateSig = ""
+			return false
+		}
+		// HEAD may have changed during graph construction. Start over at the
+		// new boundary before publishing or clearing the working set.
+		armDebounce()
+		return false
+	}
 	gitStateTicker := time.NewTicker(gitStatePollInterval)
 	defer gitStateTicker.Stop()
 
@@ -145,25 +178,18 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 				fmt.Fprintf(os.Stderr, "git state read error: %v\n", err)
 				continue
 			}
-			if stateSig == lastGitStateSig {
+			headSig := extractHEADSignature(stateSig)
+			if stateSig == lastGitStateSig && headSig == lastHeadSig {
 				continue
 			}
-
-			previousHeadSig := lastHeadSig
-			headSig := extractHEADSignature(stateSig)
-			headChanged := headSig != "" && headSig != lastHeadSig
-			lastGitStateSig = stateSig
-			lastHeadSig = headSig
-			if headChanged {
-				commitHistory, err := git.GetCommitHistory(worktreePath, previousHeadSig, headSig)
-				if err != nil {
-					if finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
-						return nil
-					}
-					fmt.Fprintf(os.Stderr, "git commit history read error: %v\n", err)
+			if err := observeHEAD(headSig); err != nil {
+				if finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
+					return nil
 				}
-				b.archiveWorkingSetWithCommitHistory(worktreeID, commitHistory)
+				fmt.Fprintf(os.Stderr, "git commit history read error: %v\n", err)
+				continue
 			}
+			lastGitStateSig = stateSig
 			// Defer to the debounce timer rather than rebuilding immediately:
 			// a state change detected mid-burst (a refactor, a codegen regen)
 			// otherwise samples whatever half-written state the tree is in
@@ -171,19 +197,17 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 			armDebounce()
 
 		case <-debounceC:
+			// Drop the fired timer before rebuilding so an observed HEAD
+			// change can schedule a fresh pass.
+			debounceC = nil
+			debounceTimer = nil
 			if restoreWatches {
 				restoreWatches = false
 				if err := addWatchDirsWithAdder(worktreePath, notifications.add); err != nil && !isMissingPath(err) {
 					fmt.Fprintf(os.Stderr, "failed to restore directory watches: %v\n", err)
 				}
 			}
-			publishCurrentGraph(worktreeID, worktreePath, opts, b, formatter)
-			// Drop the timer too so the next event takes the
-			// `debounceTimer == nil` branch and re-arms debounceC.
-			// Without this, Reset would fire the timer into a nil
-			// channel and no further debounced rebuilds would happen.
-			debounceC = nil
-			debounceTimer = nil
+			publishCurrentGraphWhen(worktreeID, worktreePath, opts, b, formatter, confirmGraphHEAD)
 		}
 	}
 }
@@ -201,6 +225,10 @@ func stopAndDrainTimer(timer *time.Timer) {
 }
 
 func publishCurrentGraph(worktreeID, worktreePath string, opts *watchOptions, b *broker, formatter formatters.Formatter) {
+	publishCurrentGraphWhen(worktreeID, worktreePath, opts, b, formatter, nil)
+}
+
+func publishCurrentGraphWhen(worktreeID, worktreePath string, opts *watchOptions, b *broker, formatter formatters.Formatter, confirmUpdate func() bool) {
 	if finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
 		return
 	}
@@ -210,12 +238,8 @@ func publishCurrentGraph(worktreeID, worktreePath string, opts *watchOptions, b 
 	}
 
 	dot, err := buildGraph(worktreePath, opts, formatter)
-	if errors.Is(err, errNoUncommittedChanges) {
-		b.setChangedFiles(worktreeID, 0)
-		b.clearWorkingSet(worktreeID)
-		return
-	}
-	if err != nil {
+	clean := errors.Is(err, errNoUncommittedChanges)
+	if err != nil && !clean {
 		if finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
 			return
 		}
@@ -226,6 +250,14 @@ func publishCurrentGraph(worktreeID, worktreePath string, opts *watchOptions, b 
 			return
 		}
 		fmt.Fprintf(os.Stderr, "graph rebuild error: %v\n", err)
+		return
+	}
+	if confirmUpdate != nil && !confirmUpdate() {
+		return
+	}
+	if clean {
+		b.setChangedFiles(worktreeID, 0)
+		b.clearWorkingSet(worktreeID)
 		return
 	}
 	if changed, countErr := countUncommittedFiles(worktreePath); countErr == nil {
