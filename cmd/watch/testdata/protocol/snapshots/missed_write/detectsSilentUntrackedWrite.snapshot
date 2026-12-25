@@ -1,0 +1,3 @@
+test detectsSilentUntrackedWrite
+  observe([writeB, poll, quiet])
+  returns (visible = 2, published = 2, builds = 2)

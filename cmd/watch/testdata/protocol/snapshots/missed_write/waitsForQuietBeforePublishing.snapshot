@@ -1,0 +1,3 @@
+test waitsForQuietBeforePublishing
+  observe([writeB, poll])
+  returns (visible = 1, published = 1, builds = 1)

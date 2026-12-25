@@ -1,0 +1,3 @@
+test detectsBytesWhenSizeAndMtimeStayTheSame
+  observe([writeBWithSameMetadata, poll, quiet])
+  returns (visible = 2, published = 2, builds = 2)

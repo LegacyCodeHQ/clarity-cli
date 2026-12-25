@@ -1,0 +1,3 @@
+test restoredBytesDoNotRebuild
+  observe([writeB, restoreA, poll, quiet])
+  returns (visible = 1, published = 1, builds = 1)

@@ -1,0 +1,72 @@
+type Graph: int
+op Graph: ==
+
+type Count: int
+op Count: +
+
+type Rebuild: idle | pending
+type Operation: writeB | restoreA | writeBWithSameMetadata | poll | quiet
+type Operations: list<Operation>
+type State: (disk: Graph, observed: Graph, visible: Graph, published: Count, builds: Count, rebuild: Rebuild)
+type View: (visible: Graph, published: Count, builds: Count)
+
+let graphA: Graph = 1
+let graphB: Graph = 2
+let initial: State = (disk = graphA, observed = graphA, visible = graphA, published = 1, builds = 1, rebuild = idle)
+
+fn pollDisk(state: State): State {
+  return if state.disk == state.observed {
+    state
+  } else {
+    (state with observed = state.disk, rebuild = pending)
+  }
+}
+
+fn publishGraph(state: State): State {
+  let published: Count = if state.visible == state.disk {
+    state.published
+  } else {
+    state.published + 1
+  }
+  return (state with visible = state.disk, published = published, builds = state.builds + 1, rebuild = idle)
+}
+
+entry fn observe(operations: Operations): View {
+  let state: State = for operation in operations with watch = initial {
+    match operation {
+      writeB => (watch with disk = graphB)
+      restoreA => (watch with disk = graphA)
+      writeBWithSameMetadata => (watch with disk = graphB)
+      poll => pollDisk(watch)
+      quiet => match watch.rebuild {
+        idle => watch
+        pending => publishGraph(watch)
+      }
+    }
+  }
+  return (visible = state.visible, published = state.published, builds = state.builds)
+}
+
+test detectsSilentTrackedWrite {
+  observe([writeB, poll, quiet, poll, quiet])
+}
+
+test detectsSilentUntrackedWrite {
+  observe([writeB, poll, quiet])
+}
+
+test detectsBytesWhenSizeAndMtimeStayTheSame {
+  observe([writeBWithSameMetadata, poll, quiet])
+}
+
+test waitsForQuietBeforePublishing {
+  observe([writeB, poll])
+}
+
+test unchangedDirtyFileDoesNotRebuild {
+  observe([poll, quiet, poll, quiet])
+}
+
+test restoredBytesDoNotRebuild {
+  observe([writeB, restoreA, poll, quiet])
+}
