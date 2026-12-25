@@ -42,6 +42,9 @@ type worktreeState struct {
 	// are protected by update. The first snapshot opens or resumes a session.
 	dbSessionID   int64
 	dbSnapshotPos int
+	// resumeNextPosition is the next stored position at resume, or zero for
+	// a session created by this broker. It is protected by update.
+	resumeNextPosition int
 	// priorSessionsReconciled is set after deciding whether to resume or close
 	// sessions carried over from an earlier run. It is protected by update.
 	priorSessionsReconciled bool
@@ -195,7 +198,7 @@ func (b *broker) markWorktreeFinished(worktreeID string) {
 		return
 	}
 	defer s.finishUpdate()
-	dbSessionID, hadHistory := b.archiveWorkingSetLocked(worktreeID, s, nil)
+	dbSessionID, hadHistory := b.archiveWorkingSetLocked(worktreeID, s, nil, nil)
 	b.worktrees[idx].Active = false
 	b.broadcastLocked()
 	dbStore := b.dbStore
@@ -337,6 +340,7 @@ func persistSnapshot(
 		if matched {
 			// dot is already the resumed session's last recorded snapshot —
 			// nothing new to write for this particular publish.
+			s.resumeNextPosition = nextPosition
 			return
 		}
 	}
@@ -362,7 +366,7 @@ func (b *broker) archiveWorkingSet(worktreeID string) {
 		return
 	}
 	defer s.finishUpdate()
-	b.archiveWorkingSetLocked(worktreeID, s, nil)
+	b.archiveWorkingSetLocked(worktreeID, s, nil, nil)
 	b.broadcastLocked()
 	b.mu.Unlock()
 }
@@ -380,9 +384,29 @@ func (b *broker) archiveWorkingSetWithCommitHistory(worktreeID string, commitHis
 		return
 	}
 	defer s.finishUpdate()
-	dbSessionID, hadHistory := b.archiveWorkingSetLocked(worktreeID, s, commitHistory)
-	b.broadcastLocked()
 	dbStore := b.dbStore
+	var prefix []store.SnapshotRecord
+	if s.resumeNextPosition > 0 {
+		// Include snapshots from earlier runs and any saved snapshots that
+		// rolled out of this run's working timeline. The in-memory suffix
+		// retains its IDs so existing bookmarks still address the same graphs.
+		before := max(s.resumeNextPosition-1, s.dbSnapshotPos-len(s.history))
+		if before > 0 {
+			b.mu.Unlock()
+			var err error
+			prefix, err = store.ListSessionSnapshotsBefore(dbStore, s.dbSessionID, before)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "read resumed watch history for %s: %v\n", worktreeID, err)
+			}
+			b.mu.Lock()
+			if b.worktreeStates[worktreeID] != s {
+				b.mu.Unlock()
+				return
+			}
+		}
+	}
+	dbSessionID, hadHistory := b.archiveWorkingSetLocked(worktreeID, s, commitHistory, prefix)
+	b.broadcastLocked()
 	b.mu.Unlock()
 
 	if !hadHistory || dbStore == nil || dbSessionID == 0 {
@@ -400,10 +424,19 @@ func (b *broker) archiveWorkingSetWithCommitHistory(worktreeID string, commitHis
 // archiveWorkingSetLocked returns the persisted session id that was open
 // (0 if none) and whether there was anything to archive. The caller holds
 // the update slot and b.mu, then releases b.mu before persisting the close.
-func (b *broker) archiveWorkingSetLocked(worktreeID string, s *worktreeState, commitHistory []vcs.CommitSummary) (dbSessionID int64, hadHistory bool) {
+func (b *broker) archiveWorkingSetLocked(worktreeID string, s *worktreeState, commitHistory []vcs.CommitSummary, prefix []store.SnapshotRecord) (dbSessionID int64, hadHistory bool) {
 	if len(s.history) > 0 {
-		archivedSnapshots := make([]protocol.GraphSnapshot, len(s.history))
-		copy(archivedSnapshots, s.history)
+		archivedSnapshots := make([]protocol.GraphSnapshot, 0, len(prefix)+len(s.history))
+		for _, snapshot := range prefix {
+			b.nextID++
+			archivedSnapshots = append(archivedSnapshots, protocol.GraphSnapshot{
+				ID:         b.nextID,
+				WorktreeID: worktreeID,
+				Timestamp:  snapshot.CreatedAt,
+				DOT:        snapshot.Source,
+			})
+		}
+		archivedSnapshots = append(archivedSnapshots, s.history...)
 		b.nextCycleID++
 		s.archivedCycles = append(s.archivedCycles, protocol.SnapshotCollection{
 			ID:            b.nextCycleID,
@@ -420,6 +453,7 @@ func (b *broker) archiveWorkingSetLocked(worktreeID string, s *worktreeState, co
 	s.history = nil
 	s.dbSessionID = 0
 	s.dbSnapshotPos = 0
+	s.resumeNextPosition = 0
 	s.hasState = true
 	return dbSessionID, hadHistory
 }
@@ -441,6 +475,7 @@ func (b *broker) clearWorkingSet(worktreeID string) {
 	s.history = nil
 	s.dbSessionID = 0
 	s.dbSnapshotPos = 0
+	s.resumeNextPosition = 0
 	s.hasState = true
 	b.broadcastLocked()
 	dbStore := b.dbStore

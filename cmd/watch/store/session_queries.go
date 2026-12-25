@@ -87,7 +87,7 @@ func GetSessionDetail(db *sql.DB, sessionID int64) (detail SessionDetail, found 
 		return SessionDetail{}, found, err
 	}
 
-	snapshots, err := sessionSnapshots(db, sessionID)
+	snapshots, err := sessionSnapshots(db, sessionID, nil)
 	if err != nil {
 		return SessionDetail{}, false, err
 	}
@@ -136,9 +136,19 @@ func scanSessionSummary(row interface{ Scan(dest ...any) error }) (SessionSummar
 	return s, nil
 }
 
-func sessionSnapshots(db *sql.DB, sessionID int64) ([]SnapshotRecord, error) {
-	rows, err := db.Query(
-		`SELECT position, source, format, kind, created_at FROM snapshots WHERE session_id = ? ORDER BY position`, sessionID)
+// ListSessionSnapshotsBefore returns the saved prefix needed to complete a resumed archive.
+func ListSessionSnapshotsBefore(db *sql.DB, sessionID int64, position int) ([]SnapshotRecord, error) {
+	return sessionSnapshots(db, sessionID, &position)
+}
+
+func sessionSnapshots(db *sql.DB, sessionID int64, before *int) ([]SnapshotRecord, error) {
+	query := `SELECT position, source, format, kind, created_at FROM snapshots WHERE session_id = ?`
+	args := []any{sessionID}
+	if before != nil {
+		query += " AND position < ?"
+		args = append(args, *before)
+	}
+	rows, err := db.Query(query+" ORDER BY position", args...)
 	if err != nil {
 		return nil, fmt.Errorf("list snapshots for session %d: %w", sessionID, err)
 	}
