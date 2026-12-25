@@ -1231,7 +1231,7 @@ func TestWatchAndRebuild_DetectsFileRename(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { _ = watchAndRebuild(ctx, "main", dir, opts, b, formatter) }()
+	go func() { _ = watchAndRebuild(ctx, "main", dir, opts, b, formatter, nil) }()
 
 	// Give the watcher a moment to install its fsnotify watches before we
 	// mutate the tree. Then create the first uncommitted change so the watcher
@@ -1296,7 +1296,7 @@ func TestWatchAndRebuild_DebounceFiresOnEverySaveCycle(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { _ = watchAndRebuild(ctx, "main", dir, opts, b, formatter) }()
+	go func() { _ = watchAndRebuild(ctx, "main", dir, opts, b, formatter, nil) }()
 
 	time.Sleep(100 * time.Millisecond)
 
@@ -1341,7 +1341,7 @@ func TestWatchAndRebuild_GitStatePollDoesNotSampleMidChurnState(t *testing.T) {
 	defer cancel()
 
 	stderr := captureStderr(t, func() {
-		go func() { _ = watchAndRebuild(ctx, "main", dir, opts, b, formatter) }()
+		go func() { _ = watchAndRebuild(ctx, "main", dir, opts, b, formatter, nil) }()
 
 		time.Sleep(100 * time.Millisecond)
 

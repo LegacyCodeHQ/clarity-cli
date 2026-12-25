@@ -19,7 +19,7 @@ import (
 const debounceInterval = 300 * time.Millisecond
 const gitStatePollInterval = 500 * time.Millisecond
 
-func watchAndRebuild(ctx context.Context, worktreeID, worktreePath string, opts *watchOptions, b *broker, formatter formatters.Formatter) error {
+func watchAndRebuild(ctx context.Context, worktreeID, worktreePath string, opts *watchOptions, b *broker, formatter formatters.Formatter, seedRetry <-chan struct{}) error {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return fmt.Errorf("failed to create file watcher: %w", err)
@@ -31,9 +31,10 @@ func watchAndRebuild(ctx context.Context, worktreeID, worktreePath string, opts 
 	}
 
 	return runWatchLoop(ctx, worktreeID, worktreePath, opts, b, formatter, watchNotifications{
-		events: watcher.Events,
-		errors: watcher.Errors,
-		add:    watcher.Add,
+		events:    watcher.Events,
+		errors:    watcher.Errors,
+		add:       watcher.Add,
+		seedRetry: seedRetry,
 		matchesWorktree: func() bool {
 			return currentWorktreeMatches(worktreePath, worktreeID)
 		},
@@ -44,6 +45,7 @@ type watchNotifications struct {
 	events          <-chan fsnotify.Event
 	errors          <-chan error
 	add             watchDirAdder
+	seedRetry       <-chan struct{}
 	matchesWorktree func() bool
 }
 
@@ -131,6 +133,9 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 				stopAndDrainTimer(debounceTimer)
 			}
 			return nil
+
+		case <-notifications.seedRetry:
+			retryRebuild = true
 
 		case event, ok := <-notifications.events:
 			if !ok {

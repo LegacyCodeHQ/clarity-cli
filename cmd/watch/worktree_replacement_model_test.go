@@ -70,7 +70,7 @@ func replayWorktreeReplacement(t *testing.T, operations []string, expected strin
 		formatter: formatter,
 		rootPath:  repo,
 		watchers:  make(map[string]*worktreeWatch),
-		watch: func(ctx context.Context, id, _ string, _ *watchOptions, b *broker, _ formatters.Formatter) error {
+		watch: func(ctx context.Context, id, _ string, _ *watchOptions, b *broker, _ formatters.Formatter, _ <-chan struct{}) error {
 			if id != mainWorktreeID && originalID == "" {
 				originalID = id
 				// A build may have produced its DOT just before the old

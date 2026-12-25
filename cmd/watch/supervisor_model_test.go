@@ -64,7 +64,7 @@ func replayWatcherRestart(t *testing.T, main bool, operations []string, expected
 		formatter: formatter,
 		rootPath:  descriptors[0].Path,
 		watchers:  make(map[string]*worktreeWatch),
-		watch: func(ctx context.Context, id, path string, opts *watchOptions, b *broker, formatter formatters.Formatter) error {
+		watch: func(ctx context.Context, id, path string, opts *watchOptions, b *broker, formatter formatters.Formatter, seedRetry <-chan struct{}) error {
 			if id == desc.ID {
 				starts++
 				if starts == 1 {
@@ -75,7 +75,7 @@ func replayWatcherRestart(t *testing.T, main bool, operations []string, expected
 						return nil
 					}
 				}
-				return runWatchLoop(ctx, id, path, opts, b, formatter, watchNotifications{events: events})
+				return runWatchLoop(ctx, id, path, opts, b, formatter, watchNotifications{events: events, seedRetry: seedRetry})
 			}
 			<-ctx.Done()
 			return nil

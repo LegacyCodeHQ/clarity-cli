@@ -171,7 +171,7 @@ func runSupervisor(ctx context.Context, cwd string, opts *watchOptions, b *broke
 	}
 }
 
-type worktreeWatcher func(context.Context, string, string, *watchOptions, *broker, formatters.Formatter) error
+type worktreeWatcher func(context.Context, string, string, *watchOptions, *broker, formatters.Formatter, <-chan struct{}) error
 
 type worktreeWatch struct {
 	cancel context.CancelFunc
@@ -208,9 +208,11 @@ func (s *supervisor) spawnWatcher(parent context.Context, desc protocol.Worktree
 	if watch == nil {
 		watch = watchAndRebuild
 	}
+	// The seed can fail before the watcher starts processing notifications.
+	seedRetry := make(chan struct{}, 1)
 	go func() {
 		defer cancel()
-		err := watch(wctx, desc.ID, desc.Path, s.opts, s.b, s.formatter)
+		err := watch(wctx, desc.ID, desc.Path, s.opts, s.b, s.formatter, seedRetry)
 		s.watcherExited(wctx, desc, current, err)
 	}()
 	// Seed an initial graph so the tab has content immediately.
@@ -218,9 +220,11 @@ func (s *supervisor) spawnWatcher(parent context.Context, desc protocol.Worktree
 		s.finishWatcher(desc.ID)
 		return
 	}
-	publishCurrentGraphWhen(desc.ID, desc.Path, s.opts, s.b, s.formatter, func() bool {
+	if publishCurrentGraphWhen(desc.ID, desc.Path, s.opts, s.b, s.formatter, func() bool {
 		return currentWorktreeMatches(desc.Path, desc.ID)
-	})
+	}) {
+		seedRetry <- struct{}{}
+	}
 }
 
 func (s *supervisor) watcherExited(ctx context.Context, desc protocol.WorktreeDescriptor, current *worktreeWatch, err error) {
