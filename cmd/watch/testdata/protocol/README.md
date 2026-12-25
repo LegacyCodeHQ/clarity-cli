@@ -21,3 +21,18 @@ that leaves its queue unread throughout the trace must receive the same payload
 as a new subscriber. Go tests can use the checked-in snapshots without the
 Buttermilk CLI. After changing the model, use `buttermilk test --update` with
 the model path and review the snapshot changes.
+
+## Working timeline selection
+
+`timeline.bm` models selection across two payloads for one worktree. The
+inputs are the previous snapshot IDs, the pinned ID (zero for live mode), and
+the incoming snapshot IDs. The result is the displayed snapshot ID (zero for
+an empty timeline). The model covers rollover in a small window, including
+when the pinned snapshot is still available and when it has expired. The
+viewer test replays those payloads and compares the rendered graph.
+
+```sh
+buttermilk check cmd/watch/testdata/protocol/timeline.bm
+buttermilk test cmd/watch/testdata/protocol/timeline.bm
+npm --prefix cmd/watch/web test -- src/lib/viewer/viewerState.test.ts
+```

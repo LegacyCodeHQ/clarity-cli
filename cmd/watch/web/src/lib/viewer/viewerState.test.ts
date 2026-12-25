@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { describe, it, expect } from 'vitest';
 import {
   applyLiveSelection,
@@ -101,6 +102,40 @@ function baseState(): ViewerState {
 }
 
 describe('mergePayload', () => {
+  const fixtures = import.meta.glob<string>('../../../../testdata/protocol/snapshots/timeline/*.snapshot', {
+    eager: true,
+    query: '?raw',
+    import: 'default',
+  });
+  const cases = Object.entries(fixtures).map(([path, data]) => ({ name: path.split('/').pop(), data }));
+  expect(cases.length).toBeGreaterThan(0);
+
+  it.each(cases)('matches the Buttermilk timeline model for $name', ({ name, data }) => {
+    const [, call, result] = data.trim().split('\n');
+    const args = /^  observe\((.*)\)$/.exec(call ?? '')?.[1];
+    const expected = /^  returns (\d+)$/.exec(result ?? '')?.[1];
+    if (args === undefined || expected === undefined) {
+      throw new Error(`Invalid Buttermilk timeline snapshot: ${name}`);
+    }
+    const [previous, requestedId, incoming] = JSON.parse(`[${args}]`) as [number[], number, number[]];
+    let state = mergePayload(baseState(), {
+      workingSnapshots: previous.map((id) => snapshot(id)),
+      pastCollections: [],
+    });
+    if (requestedId !== 0) {
+      const index = previous.indexOf(requestedId);
+      expect(index).toBeGreaterThanOrEqual(0);
+      state = applySliderInput(state, String(index));
+    }
+
+    const updated = mergePayload(state, {
+      workingSnapshots: incoming.map((id) => snapshot(id)),
+      pastCollections: [],
+    });
+    const expectedId = Number(expected);
+    expect(getViewModel(updated, () => '').renderDot).toBe(expectedId === 0 ? null : snapshot(expectedId).dot);
+  });
+
   it('resets live snapshot index when no working snapshots remain', () => {
     const state: ViewerState = {
       ...baseState(),

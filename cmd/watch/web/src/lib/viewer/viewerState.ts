@@ -354,10 +354,25 @@ function bucketPayload(payload: GraphStreamPayload): Record<string, WorktreeBuck
 export function mergePayload(state: ViewerState, payload: GraphStreamPayload): ViewerState {
   const worktrees = payload.worktrees || state.worktrees;
   const byWorktree = bucketPayload(payload);
+  const selectedWorktreeID = resolveSelectedWorktreeID(worktrees, state.selectedWorktreeID);
+  let liveSnapshotIndex = state.liveSnapshotIndex;
+  if (selectedWorktreeID !== state.selectedWorktreeID) {
+    liveSnapshotIndex = null;
+  } else if (liveSnapshotIndex !== null) {
+    const pinned = state.workingSnapshots[liveSnapshotIndex];
+    if (pinned) {
+      // The broker can drop older snapshots between payloads. Preserve the
+      // graph's identity, or show the oldest retained snapshot if it expired.
+      const working = byWorktree[selectedWorktreeID]?.working ?? [];
+      liveSnapshotIndex = Math.max(0, working.findIndex((snapshot) => snapshot.id === pinned.id));
+    }
+  }
   return normalizeState({
     ...state,
     worktrees,
+    selectedWorktreeID,
     byWorktree,
+    liveSnapshotIndex,
     format: payload.format ?? state.format ?? "dot",
     // Discard the previous projection so it can't leak through normalizeState's
     // fallback when the new bucket is empty for the selected worktree.

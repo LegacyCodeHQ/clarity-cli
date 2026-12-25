@@ -1,0 +1,45 @@
+type SnapshotID: int
+op SnapshotID: ==
+
+type Snapshots: list<SnapshotID>
+
+let none: SnapshotID = 0
+
+entry fn observe(previous: Snapshots, requested: SnapshotID, incoming: Snapshots): SnapshotID {
+  let pinned: SnapshotID = for id in previous with found = none {
+    if id == requested {
+      id
+    } else {
+      found
+    }
+  }
+  return if pinned == none {
+    for id in incoming with latest = none {
+      id
+    }
+  } else {
+    for id in incoming with shown = none {
+      if id == pinned or shown == none {
+        id
+      } else {
+        shown
+      }
+    }
+  }
+}
+
+test retainedPinFollowsSnapshotAcrossRollover {
+  observe([1, 2, 3, 4], 3, [2, 3, 4, 5])
+}
+
+test evictedPinFallsBackToOldest {
+  observe([1, 2, 3, 4], 2, [3, 4, 5, 6])
+}
+
+test liveFollowsNewestAfterRollover {
+  observe([1, 2, 3, 4], 0, [2, 3, 4, 5])
+}
+
+test emptiedWorkingSetShowsNoSnapshot {
+  observe([1, 2, 3], 2, [])
+}
