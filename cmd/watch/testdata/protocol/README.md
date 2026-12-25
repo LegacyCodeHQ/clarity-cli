@@ -58,7 +58,11 @@ replay makes a real commit in a temporary repository and uses a controlled
 clock to exercise both timer orderings. It checks that the archive contains
 the original snapshot and commit hash exactly once, that a clean tree without
 a commit discards its working graph, and that an edit after the commit belongs
-to the next working set.
+to the next working set. It also checks that switching branches or entering
+detached HEAD preserves dirty history, and that a subsequent commit in the
+observed checkout archives that history under the new commit only. In the
+switch-then-commit traces, the watcher observes the new checkout before the
+commit happens.
 
 ```sh
 buttermilk check cmd/watch/testdata/protocol/commit_boundary.bm

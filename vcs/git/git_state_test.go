@@ -7,6 +7,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestGetRepositoryState_IdentifiesUnbornBranch(t *testing.T) {
+	dir := t.TempDir()
+	_, stderr, err := runGitCommand(dir, "init", "-b", "trunk")
+	require.NoError(t, gitCommandError(err, stderr))
+
+	state, err := GetRepositoryState(dir)
+	require.NoError(t, err)
+	assert.Equal(t, HEADState{Ref: "refs/heads/trunk", Commit: unbornHeadSignature}, state.HEAD)
+}
+
 func TestGetRepositoryStateSignature_ChangesAfterCommit(t *testing.T) {
 	dir := t.TempDir()
 	setupGitRepo(t, dir)

@@ -885,12 +885,6 @@ func TestParseExtensions_CaseInsensitive(t *testing.T) {
 	assert.True(t, exts[".py"])
 }
 
-func TestExtractHEADSignature(t *testing.T) {
-	assert.Equal(t, "abc123", extractHEADSignature("abc123\nM main.go"))
-	assert.Equal(t, "abc123", extractHEADSignature("abc123"))
-	assert.Equal(t, "", extractHEADSignature(""))
-}
-
 func TestNewCommand_DefaultPort(t *testing.T) {
 	cmd := NewCommand()
 	port, err := cmd.Flags().GetInt("port")

@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/LegacyCodeHQ/clarity/cmd/show/formatters"
@@ -61,40 +60,44 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 			debounceTimer.Reset(debounceInterval)
 		}
 	}
-	lastGitStateSig, err := git.GetRepositoryStateSignature(worktreePath)
-	lastHeadSig := extractHEADSignature(lastGitStateSig)
+	lastGitState, err := git.GetRepositoryState(worktreePath)
+	lastHEAD := lastGitState.HEAD
 	if err != nil {
 		if finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
 			return nil
 		}
 		fmt.Fprintf(os.Stderr, "git state read error: %v\n", err)
 	}
-	observeHEAD := func(headSig string) error {
-		if headSig == "" || headSig == lastHeadSig {
+	observeHEAD := func(head git.HEADState) error {
+		if head == lastHEAD {
 			return nil
 		}
-		commitHistory, err := git.GetCommitHistory(worktreePath, lastHeadSig, headSig)
-		if err != nil {
-			return err
+		// A different checkout can expose existing commits while carrying
+		// dirty edits across. Keep the working set and track the new ref.
+		if lastHEAD.Commit != "" && head.Ref == lastHEAD.Ref {
+			commitHistory, err := git.GetCommitHistory(worktreePath, lastHEAD.Commit, head.Commit)
+			if err != nil {
+				return err
+			}
+			b.archiveWorkingSetWithCommitHistory(worktreeID, commitHistory)
 		}
-		b.archiveWorkingSetWithCommitHistory(worktreeID, commitHistory)
-		lastHeadSig = headSig
+		lastHEAD = head
 		return nil
 	}
 	confirmGraphHEAD := func() bool {
-		headSig, err := git.GetHEADSignature(worktreePath)
-		if err == nil && headSig == lastHeadSig {
+		head, err := git.GetHEADState(worktreePath)
+		if err == nil && head == lastHEAD {
 			return true
 		}
 		if err == nil {
-			err = observeHEAD(headSig)
+			err = observeHEAD(head)
 		}
 		if err != nil {
 			if !finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
 				fmt.Fprintf(os.Stderr, "git HEAD check before graph update failed: %v\n", err)
 			}
 			// A successful poll must retry even if Git status is unchanged.
-			lastGitStateSig = ""
+			lastGitState = git.RepositoryState{}
 			return false
 		}
 		// HEAD may have changed during graph construction. Start over at the
@@ -170,7 +173,7 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 				b.markWorktreeFinished(worktreeID)
 				return nil
 			}
-			stateSig, err := git.GetRepositoryStateSignature(worktreePath)
+			state, err := git.GetRepositoryState(worktreePath)
 			if err != nil {
 				if finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
 					return nil
@@ -178,18 +181,17 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 				fmt.Fprintf(os.Stderr, "git state read error: %v\n", err)
 				continue
 			}
-			headSig := extractHEADSignature(stateSig)
-			if stateSig == lastGitStateSig && headSig == lastHeadSig {
+			if state == lastGitState && state.HEAD == lastHEAD {
 				continue
 			}
-			if err := observeHEAD(headSig); err != nil {
+			if err := observeHEAD(state.HEAD); err != nil {
 				if finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
 					return nil
 				}
 				fmt.Fprintf(os.Stderr, "git commit history read error: %v\n", err)
 				continue
 			}
-			lastGitStateSig = stateSig
+			lastGitState = state
 			// Defer to the debounce timer rather than rebuilding immediately:
 			// a state change detected mid-burst (a refactor, a codegen regen)
 			// otherwise samples whatever half-written state the tree is in
@@ -410,17 +412,6 @@ func isMissingPath(err error) bool {
 func pathExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
-}
-
-func extractHEADSignature(repositoryStateSignature string) string {
-	if repositoryStateSignature == "" {
-		return ""
-	}
-	headLine, _, found := strings.Cut(repositoryStateSignature, "\n")
-	if !found {
-		return strings.TrimSpace(repositoryStateSignature)
-	}
-	return strings.TrimSpace(headLine)
 }
 
 func addIfDirectory(add watchDirAdder, path string) error {

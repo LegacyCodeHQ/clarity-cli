@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -41,6 +42,15 @@ func replayCommitBoundary(t *testing.T, operations []string, expected string) {
 	}
 	runGit(t, dir, "add", ".")
 	runGit(t, dir, "commit", "-m", "seed")
+	if slices.Contains(operations, "switchBranch") || slices.Contains(operations, "detachAtOtherBranch") {
+		runGit(t, dir, "switch", "-c", "watch-source")
+		runGit(t, dir, "switch", "-c", "watch-destination")
+		runGit(t, dir, "commit", "--allow-empty", "-m", "already on the destination branch")
+		runGit(t, dir, "switch", "watch-source")
+	}
+	if slices.Contains(operations, "switchAtSameCommit") {
+		runGit(t, dir, "branch", "watch-alias")
+	}
 	require.NoError(t, os.WriteFile(app, []byte("import './a';\n"), 0o644))
 
 	opts := &watchOptions{reach: watchReachDown, depthLevel: 1}
@@ -74,14 +84,20 @@ func replayCommitBoundary(t *testing.T, operations []string, expected string) {
 		case "commitChanges":
 			runGit(t, dir, "add", "app.ts")
 			runGit(t, dir, "commit", "-m", "archive the working graph")
-			signature, err := git.GetRepositoryStateSignature(dir)
+			hash, err := git.GetHEADSignature(dir)
 			require.NoError(t, err)
-			commitHash = extractHEADSignature(signature)
+			commitHash = hash
 		case "discardChanges":
 			runGit(t, dir, "restore", "app.ts")
 		case "editAgain":
 			require.NoError(t, os.WriteFile(app, []byte("import './b';\n"), 0o644))
 			events <- fsnotify.Event{Name: app, Op: fsnotify.Write}
+		case "switchBranch":
+			runGit(t, dir, "switch", "watch-destination")
+		case "switchAtSameCommit":
+			runGit(t, dir, "switch", "watch-alias")
+		case "detachAtOtherBranch":
+			runGit(t, dir, "switch", "--detach", "watch-destination")
 		case "quiet":
 			time.Sleep(debounceInterval)
 		case "poll":
@@ -115,6 +131,10 @@ func replayCommitBoundary(t *testing.T, operations []string, expected string) {
 		require.Equal(t, initial.WorkingSnapshots, payload.PastCollections[0].Snapshots)
 	}
 	if len(payload.WorkingSnapshots) > 0 {
+		if commitHash == "" {
+			require.Equal(t, initial.WorkingSnapshots, payload.WorkingSnapshots)
+			return
+		}
 		require.Greater(t, payload.WorkingSnapshots[0].ID, initial.WorkingSnapshots[0].ID)
 		require.Equal(t, mainWorktreeID, payload.WorkingSnapshots[0].WorktreeID)
 		require.Contains(t, payload.WorkingSnapshots[0].DOT, "b.ts")
