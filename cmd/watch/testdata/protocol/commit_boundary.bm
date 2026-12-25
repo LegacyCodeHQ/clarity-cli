@@ -1,7 +1,7 @@
 type Count: int
 type Disk: dirty | clean
-type Head: beforeCommit | commitPending | commitObserved
-type Operation: nearPoll | notify | commitChanges | discardChanges | editAgain | quiet | poll
+type Head: beforeCommit | checkoutPending | commitPending | commitObserved
+type Operation: nearPoll | notify | commitChanges | discardChanges | editAgain | switchBranch | switchAtSameCommit | detachAtOtherBranch | quiet | poll
 type Operations: list<Operation>
 type State: (disk: Disk, head: Head, working: Count, archived: Count, commits: Count)
 type View: (working: Count, archived: Count, commits: Count)
@@ -11,6 +11,7 @@ let initial: State = (disk = dirty, head = beforeCommit, working = 1, archived =
 fn observeHead(state: State): State {
   return match state.head {
     beforeCommit => state
+    checkoutPending => (state with head = beforeCommit)
     commitPending => (state with head = commitObserved, working = 0, archived = state.working, commits = 1)
     commitObserved => state
   }
@@ -32,6 +33,9 @@ entry fn observe(operations: Operations): View {
       commitChanges => (watch with disk = clean, head = commitPending)
       discardChanges => (watch with disk = clean)
       editAgain => (watch with disk = dirty)
+      switchBranch => (watch with head = checkoutPending)
+      switchAtSameCommit => (watch with head = checkoutPending)
+      detachAtOtherBranch => (watch with head = checkoutPending)
       quiet => publishGraph(watch)
       poll => observeHead(watch)
     }
@@ -57,4 +61,28 @@ test cleanWithoutCommitDiscardsWorkingGraph {
 
 test editAfterCommitStaysInNewWorkingSet {
   observe([notify, commitChanges, editAgain, quiet, poll, quiet, poll])
+}
+
+test branchSwitchBeforePollKeepsWorkingSet {
+  observe([notify, switchBranch, quiet, poll, quiet])
+}
+
+test branchSwitchAtPollKeepsWorkingSet {
+  observe([switchBranch, poll, quiet])
+}
+
+test commitAfterSwitchArchivesOnlyNewCommit {
+  observe([switchBranch, poll, quiet, commitChanges, poll, quiet])
+}
+
+test sameCommitSwitchDoesNotHideLaterCommit {
+  observe([switchAtSameCommit, poll, quiet, commitChanges, poll, quiet])
+}
+
+test checkoutToDetachedHeadKeepsWorkingSet {
+  observe([detachAtOtherBranch, poll, quiet])
+}
+
+test detachedCommitArchivesWorkingSet {
+  observe([detachAtOtherBranch, poll, quiet, commitChanges, poll, quiet])
 }

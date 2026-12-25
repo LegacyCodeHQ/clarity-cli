@@ -1,0 +1,3 @@
+test branchSwitchBeforePollKeepsWorkingSet
+  observe([notify, switchBranch, quiet, poll, quiet])
+  returns (working = 1, archived = 0, commits = 0)
