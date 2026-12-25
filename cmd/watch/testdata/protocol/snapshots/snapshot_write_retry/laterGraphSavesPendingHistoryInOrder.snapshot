@@ -1,0 +1,3 @@
+test laterGraphSavesPendingHistoryInOrder
+  observe([publishA, failWrites, publishB, publishC, restoreWrites, publishC, commit])
+  returns (live = [], saved = [a, b, c], archive = [a, b, c], disposition = committed)

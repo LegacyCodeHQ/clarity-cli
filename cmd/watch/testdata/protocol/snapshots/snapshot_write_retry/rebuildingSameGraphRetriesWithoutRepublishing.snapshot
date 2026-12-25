@@ -1,0 +1,3 @@
+test rebuildingSameGraphRetriesWithoutRepublishing
+  observe([publishA, failWrites, publishB, restoreWrites, publishB, publishB])
+  returns (live = [a, b], saved = [a, b], archive = [], disposition = open)

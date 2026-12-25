@@ -1,0 +1,58 @@
+type Graph: a | b | c
+type Timeline: list<Graph>
+type Database: ready | failed
+type Disposition: open | committed
+type Operation: publishA | publishB | publishC | failWrites | restoreWrites | commit
+type Trace: list<Operation>
+type State: (live: Timeline, saved: Timeline, archive: Timeline, db: Database, disposition: Disposition)
+type View: (live: Timeline, saved: Timeline, archive: Timeline, disposition: Disposition)
+
+let initial: State = (live = [], saved = [], archive = [], db = ready, disposition = open)
+
+fn publish(state: State, live: Timeline): State {
+  return match state.db {
+    ready => (state with live = live, saved = live)
+    failed => (state with live = live)
+  }
+}
+
+entry fn observe(trace: Trace): View {
+  let state: State = for operation in trace with history = initial {
+    match operation {
+      publishA => publish(history, [a])
+      publishB => publish(history, [a, b])
+      publishC => publish(history, [a, b, c])
+      failWrites => (history with db = failed)
+      restoreWrites => (history with db = ready)
+      commit => match history.db {
+        ready => (history with archive = history.live, saved = history.live, live = [], disposition = committed)
+        failed => (history with archive = history.live, live = [], disposition = committed)
+      }
+    }
+  }
+  return (live = state.live, saved = state.saved, archive = state.archive, disposition = state.disposition)
+}
+
+test failedWriteLeavesGraphVisible {
+  observe([publishA, failWrites, publishB])
+}
+
+test rebuildingSameGraphRetriesWithoutRepublishing {
+  observe([publishA, failWrites, publishB, restoreWrites, publishB, publishB])
+}
+
+test recoveredWriteIsPresentInCommittedArchive {
+  observe([publishA, failWrites, publishB, restoreWrites, publishB, commit])
+}
+
+test laterGraphSavesPendingHistoryInOrder {
+  observe([publishA, failWrites, publishB, publishC, restoreWrites, publishC, commit])
+}
+
+test commitRetriesPendingGraphBeforeClosingSession {
+  observe([publishA, failWrites, publishB, restoreWrites, commit])
+}
+
+test firstSnapshotCanBeRetried {
+  observe([failWrites, publishA, restoreWrites, publishA, commit])
+}

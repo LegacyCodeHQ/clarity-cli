@@ -1,0 +1,3 @@
+test failedWriteLeavesGraphVisible
+  observe([publishA, failWrites, publishB])
+  returns (live = [a, b], saved = [a], archive = [], disposition = open)

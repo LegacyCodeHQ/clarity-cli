@@ -1,0 +1,3 @@
+test recoveredWriteIsPresentInCommittedArchive
+  observe([publishA, failWrites, publishB, restoreWrites, publishB, commit])
+  returns (live = [], saved = [a, b], archive = [a, b], disposition = committed)

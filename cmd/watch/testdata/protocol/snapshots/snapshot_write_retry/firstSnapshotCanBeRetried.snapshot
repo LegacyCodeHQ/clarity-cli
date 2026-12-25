@@ -1,0 +1,3 @@
+test firstSnapshotCanBeRetried
+  observe([failWrites, publishA, restoreWrites, publishA, commit])
+  returns (live = [], saved = [a], archive = [a], disposition = committed)
