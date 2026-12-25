@@ -1,0 +1,33 @@
+type RunID: int
+op RunID: ==
+
+type Graph: int
+type SnapshotID: int
+op SnapshotID: >
+
+type Selection: pinned | live
+type Badge: seen | unseen
+type ReplayInput: (run: RunID, pinnedGraph: Graph, newestGraph: Graph, otherSnapshot: SnapshotID)
+type Viewer: (run: RunID, otherSeenThrough: SnapshotID)
+type View: (graph: Graph, selection: Selection, other: Badge)
+
+entry fn observe(previous: Viewer, incoming: ReplayInput): View {
+  return if incoming.run == previous.run {
+    let other: Badge = if incoming.otherSnapshot > previous.otherSeenThrough {
+      unseen
+    } else {
+      seen
+    }
+    (graph = incoming.pinnedGraph, selection = pinned, other = other)
+  } else {
+    (graph = incoming.newestGraph, selection = live, other = unseen)
+  }
+}
+
+test reconnectToSameBroker {
+  observe((run = 1, otherSeenThrough = 4), (run = 1, pinnedGraph = 102, newestGraph = 104, otherSnapshot = 4))
+}
+
+test reconnectToRestartedBroker {
+  observe((run = 1, otherSeenThrough = 4), (run = 2, pinnedGraph = 202, newestGraph = 203, otherSnapshot = 4))
+}

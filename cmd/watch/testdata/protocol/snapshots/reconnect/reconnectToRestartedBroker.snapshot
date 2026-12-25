@@ -1,0 +1,3 @@
+test reconnectToRestartedBroker
+  observe((run = 1, otherSeenThrough = 4), (run = 2, pinnedGraph = 202, newestGraph = 203, otherSnapshot = 4))
+  returns (graph = 203, selection = live, other = unseen)
