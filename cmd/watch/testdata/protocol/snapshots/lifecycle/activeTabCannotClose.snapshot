@@ -1,0 +1,3 @@
+test activeTabCannotClose
+  subscribe([publish, close, publish])
+  returns (mainWorking = 1, linkedPhase = active, linkedWorking = 2, linkedArchived = 0)

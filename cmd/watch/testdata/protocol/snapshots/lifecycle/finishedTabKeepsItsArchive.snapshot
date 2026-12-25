@@ -1,0 +1,3 @@
+test finishedTabKeepsItsArchive
+  subscribe([publish, publish, finish, finish])
+  returns (mainWorking = 1, linkedPhase = finished, linkedWorking = 0, linkedArchived = 2)

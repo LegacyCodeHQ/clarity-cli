@@ -1,0 +1,78 @@
+type Count: int in 0..<4
+op Count: <
+
+type Phase: active | finished | closed
+type LinkedWorktree: (phase: Phase, working: Count, archived: Count)
+type Operation: publish | finish | close
+type Operations: list<Operation>
+type View: (mainWorking: Count, linkedPhase: Phase, linkedWorking: Count, linkedArchived: Count)
+
+let emptyActive: LinkedWorktree = (phase = active, working = 0, archived = 0)
+let emptyClosed: LinkedWorktree = (phase = closed, working = 0, archived = 0)
+
+fn publishSnapshot(tree: LinkedWorktree): LinkedWorktree
+  unwraps Count
+  ensures result.working == tree.working when tree.phase == finished
+  ensures result.working == tree.working when tree.phase == closed
+  ensures result.archived == tree.archived
+{
+  return match tree.phase {
+    active => if tree.working < 3 {
+      (tree with working = Count(tree.working + 1))
+    } else {
+      tree
+    }
+    finished => tree
+    closed => tree
+  }
+}
+
+fn finishWorktree(tree: LinkedWorktree): LinkedWorktree
+  ensures result.working == 0 when tree.phase == active
+  ensures result.archived == tree.working when tree.phase == active
+{
+  return match tree.phase {
+    active => (phase = finished, working = 0, archived = tree.working)
+    finished => tree
+    closed => tree
+  }
+}
+
+fn closeTab(tree: LinkedWorktree): LinkedWorktree
+  ensures result.phase == active when tree.phase == active
+  ensures result.working == 0 when tree.phase == finished
+  ensures result.archived == 0 when tree.phase == finished
+{
+  return match tree.phase {
+    active => tree
+    finished => emptyClosed
+    closed => tree
+  }
+}
+
+entry fn subscribe(operations: Operations): View {
+  let linked: LinkedWorktree = for operation in operations with tree = emptyActive {
+    match operation {
+      publish => publishSnapshot(tree)
+      finish => finishWorktree(tree)
+      close => closeTab(tree)
+    }
+  }
+  return (mainWorking = 1, linkedPhase = linked.phase, linkedWorking = linked.working, linkedArchived = linked.archived)
+}
+
+test activeTabCannotClose {
+  subscribe([publish, close, publish])
+}
+
+test finishedTabKeepsItsArchive {
+  subscribe([publish, publish, finish, finish])
+}
+
+test latePublishAfterFinish {
+  subscribe([publish, finish, publish])
+}
+
+test latePublishAfterClose {
+  subscribe([publish, finish, close, publish])
+}

@@ -1,0 +1,3 @@
+test latePublishAfterFinish
+  subscribe([publish, finish, publish])
+  returns (mainWorking = 1, linkedPhase = finished, linkedWorking = 0, linkedArchived = 1)
