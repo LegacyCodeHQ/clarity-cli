@@ -36,32 +36,43 @@ entry fn colors(files: ColorInputs): ColorView {
   return (dot = fills(dominant, palette), mermaid = fills(dominant, defaultFill))
 }
 
-type Change: added | edited | deleted | appendLine | removeLines | emptyFile
+type FileLifecycle: existing | created | removed
+type Churn: (plus: Count, minus: Count)
 type Marker: sprout | plain | trash | absent
 type Label: (marker: Marker, plus: Count, minus: Count)
+
+fn fileLabel(lifecycle: FileLifecycle, churn: Churn): Label {
+  let marker: Marker = match lifecycle {
+    existing => plain
+    created => sprout
+    removed => trash
+  }
+  return (marker = marker, plus = churn.plus, minus = churn.minus)
+}
+
+type FixtureEdit: createFile | replaceLine | deleteFile | appendLine | removeLines | emptyFile
+type FixtureEdits: list<FixtureEdit>
 type Link: historical | noLink
-type Changes: list<Change>
 type FileView: (addedFile: Label, editedFile: Label, deletedFile: Label, additionsOnly: Label, deletionsOnly: Label, link: Link)
 
 let absentLabel: Label = (marker = absent, plus = 0, minus = 0)
 
-entry fn lifecycle(changes: Changes): FileView {
+entry fn lifecycle(edits: FixtureEdits): FileView {
   let initial: FileView = (addedFile = absentLabel, editedFile = absentLabel, deletedFile = absentLabel, additionsOnly = absentLabel, deletionsOnly = absentLabel, link = noLink)
-  return for change in changes with view = initial {
-    match change {
-      added => (view with addedFile = (marker = sprout, plus = 1, minus = 0))
-      edited => (view with editedFile = (marker = plain, plus = 1, minus = 1))
-      deleted => (view with deletedFile = (marker = trash, plus = 0, minus = 2), link = historical)
-      appendLine => (view with additionsOnly = (marker = plain, plus = 1, minus = 0))
-      removeLines => (view with deletionsOnly = (marker = plain, plus = 0, minus = 2))
-      emptyFile => (view with deletionsOnly = (marker = plain, plus = 0, minus = 3))
+  return for edit in edits with view = initial {
+    match edit {
+      createFile => (view with addedFile = fileLabel(created, (plus = 1, minus = 0)))
+      replaceLine => (view with editedFile = fileLabel(existing, (plus = 1, minus = 1)))
+      deleteFile => (view with deletedFile = fileLabel(removed, (plus = 0, minus = 2)), link = historical)
+      appendLine => (view with additionsOnly = fileLabel(existing, (plus = 1, minus = 0)))
+      removeLines => (view with deletionsOnly = fileLabel(existing, (plus = 0, minus = 2)))
+      emptyFile => (view with deletionsOnly = fileLabel(existing, (plus = 0, minus = 3)))
     }
   }
 }
 
 type RustEdit: changeProd | addTest | removeTest | suppressPhantom
 type RustEdits: list<RustEdit>
-type Churn: (plus: Count, minus: Count)
 type PhantomEdge: noPhantomEdge | testToSource
 type PhantomMode: split | combined
 op PhantomMode: ==
@@ -103,15 +114,15 @@ test colorTestsStayGreenWhenTheirTypeIsMinority {
 }
 
 test fileLifecycleRetainsDeletedDependency {
-  lifecycle([added, edited, deleted])
+  lifecycle([createFile, replaceLine, deleteFile])
 }
 
 test fileCreationAndAnAdditionsOnlyEditBothShowPlusOne {
-  lifecycle([added, appendLine])
+  lifecycle([createFile, appendLine])
 }
 
 test fileDeletionAndADeletionsOnlyEditBothShowMinusTwo {
-  lifecycle([edited, deleted, removeLines])
+  lifecycle([replaceLine, deleteFile, removeLines])
 }
 
 test fileWithAllLinesRemovedStillExists {

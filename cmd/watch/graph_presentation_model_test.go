@@ -127,11 +127,11 @@ func replayGraphFileLifecycle(t *testing.T, dir string, operations []string) str
 	runGit(t, dir, "commit", "-m", "seed files")
 	for _, operation := range operations {
 		switch operation {
-		case "added":
+		case "createFile":
 			writeGraphModelFile(t, dir, "added.ts", "export const added = 1;\n")
-		case "edited":
+		case "replaceLine":
 			writeGraphModelFile(t, dir, "edited.ts", "export const value = 2;\n")
-		case "deleted":
+		case "deleteFile":
 			require.NoError(t, os.Remove(filepath.Join(dir, "deleted.ts")))
 		case "appendLine":
 			writeGraphModelFile(t, dir, "append.ts", keptLine+"export const extra = 2;\n")
