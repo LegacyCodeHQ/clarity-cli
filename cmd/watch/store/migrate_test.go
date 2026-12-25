@@ -81,7 +81,7 @@ func TestMigrate_FreshDatabase_CreatesExpectedSchema(t *testing.T) {
 	wantSessionColumns := []string{"id", "worktree_id", "run_id", "number", "created_at", "closed_at", "closed_reason"}
 	assert.ElementsMatch(t, wantSessionColumns, columnNames(t, db, "sessions"))
 	assert.ElementsMatch(t, []string{"id", "session_id", "position", "hash", "subject"}, columnNames(t, db, "commits"))
-	wantSnapshotColumns := []string{"id", "session_id", "position", "source", "format", "kind", "created_at"}
+	wantSnapshotColumns := []string{"id", "session_id", "position", "source", "format", "kind", "created_at", "commit_evidence"}
 	assert.ElementsMatch(t, wantSnapshotColumns, columnNames(t, db, "snapshots"))
 	wantWatchRunColumns := []string{"id", "project_id", "pid", "started_at", "ended_at"}
 	assert.ElementsMatch(t, wantWatchRunColumns, columnNames(t, db, "watch_runs"))

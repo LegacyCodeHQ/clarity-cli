@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/LegacyCodeHQ/clarity/cmd/show/formatters"
+	"github.com/LegacyCodeHQ/clarity/cmd/watch/store"
 	"github.com/LegacyCodeHQ/clarity/depgraph/registry"
 	"github.com/LegacyCodeHQ/clarity/vcs/git"
 	"github.com/fsnotify/fsnotify"
@@ -267,6 +268,10 @@ func publishCurrentGraphWhen(worktreeID, worktreePath string, opts *watchOptions
 		return false
 	}
 
+	var evidence store.CommitEvidence
+	if _, _, persists := b.dbStoreAndProjectLocked(); persists {
+		evidence = captureCommitEvidence(worktreePath)
+	}
 	dot, err := buildGraph(worktreePath, opts, formatter)
 	clean := errors.Is(err, errNoUncommittedChanges)
 	if err != nil && !clean {
@@ -281,6 +286,10 @@ func publishCurrentGraphWhen(worktreeID, worktreePath string, opts *watchOptions
 		fmt.Fprintf(os.Stderr, "graph rebuild error: %v\n", err)
 		return false
 	}
+	// A source change during graph construction makes the evidence ambiguous.
+	if !clean && evidence.Fingerprint != "" && evidence != captureCommitEvidence(worktreePath) {
+		evidence = store.CommitEvidence{}
+	}
 	if confirmUpdate != nil && !confirmUpdate() {
 		return false
 	}
@@ -288,15 +297,27 @@ func publishCurrentGraphWhen(worktreeID, worktreePath string, opts *watchOptions
 		b.setChangedFiles(worktreeID, 0)
 		b.clearWorkingSet(worktreeID)
 		if errors.Is(err, errCleanWorktree) {
-			b.reconcileCleanSessions(worktreeID)
+			b.reconcileCleanSessions(worktreeID, worktreePath)
 		}
 		return false
 	}
 	if changed, countErr := countUncommittedFiles(worktreePath); countErr == nil {
 		b.setChangedFiles(worktreeID, changed)
 	}
-	b.publish(worktreeID, dot)
+	b.publishWithCommitEvidence(worktreeID, dot, evidence)
 	return false
+}
+
+func captureCommitEvidence(path string) store.CommitEvidence {
+	state, err := git.GetRepositoryState(path)
+	if err != nil || state.HEAD.Ref == "" {
+		return store.CommitEvidence{}
+	}
+	fingerprint, err := git.WorktreeChangeFingerprint(path, state)
+	if err != nil || fingerprint == "" {
+		return store.CommitEvidence{}
+	}
+	return store.CommitEvidence{Ref: state.HEAD.Ref, BaseCommit: state.HEAD.Commit, Fingerprint: fingerprint}
 }
 
 func finishWorktreeIfRemoved(worktreeID, worktreePath string, b *broker) bool {

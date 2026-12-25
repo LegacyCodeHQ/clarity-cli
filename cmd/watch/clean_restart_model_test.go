@@ -47,7 +47,10 @@ func replayCleanRestart(t *testing.T, operations []string, expected string) {
 		switch op {
 		case "edit":
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "app.ts"), []byte("export const saved = 1;\n"), 0o644))
-			publishCurrentGraph(mainWorktreeID, dir, opts, b, formatter)
+			// These fixtures exercise sessions saved without offline commit evidence.
+			graph, err := buildGraph(dir, opts, formatter)
+			require.NoError(t, err)
+			b.publish(mainWorktreeID, graph)
 			list := readRestartSessionList(t, b, dir)
 			require.Len(t, list, 1)
 			require.Nil(t, list[0].ClosedAt)

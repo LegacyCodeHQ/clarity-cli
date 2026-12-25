@@ -319,6 +319,10 @@ func (b *broker) lockActiveWorktreeUpdate(worktreeID string) (*worktreeState, in
 }
 
 func (b *broker) publish(worktreeID, dot string) {
+	b.publishWithCommitEvidence(worktreeID, dot, store.CommitEvidence{})
+}
+
+func (b *broker) publishWithCommitEvidence(worktreeID, dot string, evidence store.CommitEvidence) {
 	s, _ := b.lockActiveWorktreeUpdate(worktreeID)
 	if s == nil {
 		return
@@ -352,14 +356,14 @@ func (b *broker) publish(worktreeID, dot string) {
 	if dbStore == nil {
 		return
 	}
-	persistSnapshot(dbStore, worktreeID, s, dot, format, sessionStart, timestamp, runID)
+	persistSnapshot(dbStore, worktreeID, s, dot, format, sessionStart, timestamp, runID, evidence)
 }
 
 // persistSnapshot writes a snapshot with the update slot held, opening or resuming
 // a session as needed. Failures are logged and leave live history available.
 func persistSnapshot(
 	dbStore *sql.DB, worktreeID string, s *worktreeState,
-	dot, format string, sessionStart bool, timestamp time.Time, runID int64,
+	dot, format string, sessionStart bool, timestamp time.Time, runID int64, evidence store.CommitEvidence,
 ) {
 	if s.dbSessionID == 0 {
 		// OpenOrResumeSession is restart hydration: if a prior process run
@@ -393,7 +397,7 @@ func persistSnapshot(
 	if sessionStart {
 		kind = "baseline"
 	}
-	if err := store.AppendSnapshot(dbStore, s.dbSessionID, position, dot, format, kind, timestamp); err != nil {
+	if err := store.AppendSnapshotWithEvidence(dbStore, s.dbSessionID, position, dot, format, kind, timestamp, evidence); err != nil {
 		fmt.Fprintf(os.Stderr, "persist snapshot for %s: %v\n", worktreeID, err)
 	}
 }
@@ -537,7 +541,7 @@ func (b *broker) clearWorkingSet(worktreeID string) {
 	}
 }
 
-func (b *broker) reconcileCleanSessions(worktreeID string) {
+func (b *broker) reconcileCleanSessions(worktreeID, path string) {
 	s, _ := b.lockActiveWorktreeUpdate(worktreeID)
 	if s == nil {
 		return
@@ -549,15 +553,44 @@ func (b *broker) reconcileCleanSessions(worktreeID string) {
 		return
 	}
 
+	state, err := git.GetRepositoryState(path)
+	if err != nil || state.Status != "" {
+		return
+	}
+	committed, err := recoverOfflineCommit(dbStore, worktreeID, path, runID, state.HEAD)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return
+	}
 	changed, err := store.ClosePreviousOpenSessions(dbStore, worktreeID, runID)
+	if committed || changed {
+		b.invalidateSessionList()
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return
 	}
 	s.priorSessionsReconciled = true
-	if changed {
-		b.invalidateSessionList()
+}
+
+func recoverOfflineCommit(db *sql.DB, worktreeID, path string, runID int64, head git.HEADState) (bool, error) {
+	sessionID, evidence, err := store.PreviousOpenSessionEvidence(db, worktreeID, runID)
+	if err != nil {
+		return false, err
 	}
+	if evidence.Fingerprint == "" || head.Ref == "" || head.Ref != evidence.Ref || head.Commit == evidence.BaseCommit {
+		return false, nil
+	}
+	fingerprint, err := git.DirectCommitChangeFingerprint(path, evidence.BaseCommit, head.Commit)
+	if err != nil || fingerprint != evidence.Fingerprint {
+		return false, nil
+	}
+	commits, err := git.GetCommitHistory(path, evidence.BaseCommit, head.Commit)
+	if err != nil || len(commits) != 1 || commits[0].Hash != head.Commit {
+		return false, nil
+	}
+	err = store.CloseSessionCommitted(db, sessionID, []store.CommitRecord{{Hash: head.Commit, Subject: commits[0].Subject}})
+	return err == nil, err
 }
 
 func (b *broker) invalidateSessionList() {
