@@ -193,12 +193,12 @@ func (b *broker) unregisterWorktreeLocked(idx int, worktreeID string) {
 // still browse the frozen final state; the UI surfaces a close affordance
 // and the teardown completes via closeWorktree.
 func (b *broker) markWorktreeFinished(worktreeID string) {
-	s, idx := b.lockActiveWorktreeUpdate(worktreeID)
+	s, idx, prefix := b.lockWorktreeArchive(worktreeID)
 	if s == nil {
 		return
 	}
 	defer s.finishUpdate()
-	dbSessionID, hadHistory := b.archiveWorkingSetLocked(worktreeID, s, nil, nil)
+	dbSessionID, hadHistory := b.archiveWorkingSetLocked(worktreeID, s, nil, prefix)
 	b.worktrees[idx].Active = false
 	b.broadcastLocked()
 	dbStore := b.dbStore
@@ -361,12 +361,12 @@ func persistSnapshot(
 }
 
 func (b *broker) archiveWorkingSet(worktreeID string) {
-	s, _ := b.lockActiveWorktreeUpdate(worktreeID)
+	s, _, prefix := b.lockWorktreeArchive(worktreeID)
 	if s == nil {
 		return
 	}
 	defer s.finishUpdate()
-	b.archiveWorkingSetLocked(worktreeID, s, nil, nil)
+	b.archiveWorkingSetLocked(worktreeID, s, nil, prefix)
 	b.broadcastLocked()
 	b.mu.Unlock()
 }
@@ -379,32 +379,12 @@ func (b *broker) archiveWorkingSetWithCommitHistory(worktreeID string, commitHis
 	if len(commitHistory) == 0 {
 		return
 	}
-	s, _ := b.lockActiveWorktreeUpdate(worktreeID)
+	s, _, prefix := b.lockWorktreeArchive(worktreeID)
 	if s == nil {
 		return
 	}
 	defer s.finishUpdate()
 	dbStore := b.dbStore
-	var prefix []store.SnapshotRecord
-	if s.resumeNextPosition > 0 {
-		// Include snapshots from earlier runs and any saved snapshots that
-		// rolled out of this run's working timeline. The in-memory suffix
-		// retains its IDs so existing bookmarks still address the same graphs.
-		before := max(s.resumeNextPosition-1, s.dbSnapshotPos-len(s.history))
-		if before > 0 {
-			b.mu.Unlock()
-			var err error
-			prefix, err = store.ListSessionSnapshotsBefore(dbStore, s.dbSessionID, before)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "read resumed watch history for %s: %v\n", worktreeID, err)
-			}
-			b.mu.Lock()
-			if b.worktreeStates[worktreeID] != s {
-				b.mu.Unlock()
-				return
-			}
-		}
-	}
 	dbSessionID, hadHistory := b.archiveWorkingSetLocked(worktreeID, s, commitHistory, prefix)
 	b.broadcastLocked()
 	b.mu.Unlock()
@@ -419,6 +399,37 @@ func (b *broker) archiveWorkingSetWithCommitHistory(worktreeID string, commitHis
 	if err := store.CloseSessionCommitted(dbStore, dbSessionID, commits); err != nil {
 		fmt.Fprintf(os.Stderr, "persist session close (committed) for %s: %v\n", worktreeID, err)
 	}
+}
+
+// lockWorktreeArchive returns the active state and its saved prefix with both
+// its update slot and b.mu held, or nil with neither held.
+func (b *broker) lockWorktreeArchive(worktreeID string) (*worktreeState, int, []store.SnapshotRecord) {
+	s, idx := b.lockActiveWorktreeUpdate(worktreeID)
+	if s == nil || s.resumeNextPosition == 0 {
+		return s, idx, nil
+	}
+	// Include earlier runs and snapshots that rolled out of the live timeline.
+	// The in-memory suffix retains its IDs for existing bookmarks.
+	before := max(s.resumeNextPosition-1, s.dbSnapshotPos-len(s.history))
+	if before <= 0 {
+		return s, idx, nil
+	}
+
+	dbStore := b.dbStore
+	b.mu.Unlock()
+	prefix, err := store.ListSessionSnapshotsBefore(dbStore, s.dbSessionID, before)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "read resumed watch history for %s: %v\n", worktreeID, err)
+	}
+
+	b.mu.Lock()
+	idx, ok := b.worktreeIndex[worktreeID]
+	if !ok || !b.worktrees[idx].Active || b.worktreeStates[worktreeID] != s {
+		b.mu.Unlock()
+		s.finishUpdate()
+		return nil, 0, nil
+	}
+	return s, idx, prefix
 }
 
 // archiveWorkingSetLocked returns the persisted session id that was open

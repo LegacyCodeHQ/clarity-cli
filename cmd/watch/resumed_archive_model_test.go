@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,14 +29,26 @@ func TestWatchResumedArchiveModel(t *testing.T) {
 
 func replayResumedArchive(t *testing.T, operations []string, expected string) {
 	t.Helper()
-	dir := t.TempDir()
-	initGitRepo(t, dir)
-	app := filepath.Join(dir, "app.ts")
+	repo := t.TempDir()
+	initGitRepo(t, repo)
 	for _, file := range []string{"app.ts", "a.ts", "b.ts", "c.ts"} {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte("export {};\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(repo, file), []byte("export {};\n"), 0o644))
 	}
-	runGit(t, dir, "add", ".")
-	runGit(t, dir, "commit", "-m", "seed")
+	runGit(t, repo, "add", ".")
+	runGit(t, repo, "commit", "-m", "seed")
+
+	removed := slices.Contains(operations, "removeWorktree")
+	desc := protocol.WorktreeDescriptor{ID: mainWorktreeID, Path: repo, Kind: protocol.WorktreeKindMain, Active: true}
+	if removed {
+		desc.Path = filepath.Join(t.TempDir(), "linked")
+		runGit(t, repo, "worktree", "add", "-b", "linked-feature", desc.Path)
+		id, err := linkedWorktreeID(desc.Path)
+		require.NoError(t, err)
+		desc.ID = id
+		desc.Kind = protocol.WorktreeKindLinked
+	}
+	dir, worktreeID := desc.Path, desc.ID
+	app := filepath.Join(dir, "app.ts")
 
 	db := openPersistenceTestDB(t)
 	formatter, err := formatters.NewFormatter("dot")
@@ -43,18 +56,18 @@ func replayResumedArchive(t *testing.T, operations []string, expected string) {
 	opts := &watchOptions{reach: watchReachDown, depthLevel: 1, noStats: true}
 	attach := func() *broker {
 		b, _ := attachBroker(t, db)
-		b.registerWorktree(protocol.WorktreeDescriptor{ID: mainWorktreeID, Path: dir, Kind: protocol.WorktreeKindMain, Active: true})
+		b.registerWorktree(desc)
 		return b
 	}
 	b := attach()
 	graphs := make(map[string]string)
-	var beforeCommit []protocol.GraphSnapshot
+	var beforeArchive []protocol.GraphSnapshot
 	for _, op := range operations {
 		switch op {
 		case "recordA", "recordB", "recordC":
 			name := strings.ToLower(strings.TrimPrefix(op, "record"))
 			require.NoError(t, os.WriteFile(app, []byte(fmt.Sprintf("import './%s';\n", name)), 0o644))
-			publishCurrentGraph(mainWorktreeID, dir, opts, b, formatter)
+			publishCurrentGraph(worktreeID, dir, opts, b, formatter)
 			snapshots := resumedArchivePayload(t, b).WorkingSnapshots
 			require.NotEmpty(t, snapshots)
 			dot := snapshots[len(snapshots)-1].DOT
@@ -62,9 +75,9 @@ func replayResumedArchive(t *testing.T, operations []string, expected string) {
 			graphs[dot] = name
 		case "restart":
 			b = attach()
-			publishCurrentGraph(mainWorktreeID, dir, opts, b, formatter)
+			publishCurrentGraph(worktreeID, dir, opts, b, formatter)
 		case "commit":
-			beforeCommit = resumedArchivePayload(t, b).WorkingSnapshots
+			beforeArchive = resumedArchivePayload(t, b).WorkingSnapshots
 			oldHead, err := git.GetHEADSignature(dir)
 			require.NoError(t, err)
 			runGit(t, dir, "add", "app.ts")
@@ -73,8 +86,12 @@ func replayResumedArchive(t *testing.T, operations []string, expected string) {
 			require.NoError(t, err)
 			commits, err := git.GetCommitHistory(dir, oldHead, newHead)
 			require.NoError(t, err)
-			b.archiveWorkingSetWithCommitHistory(mainWorktreeID, commits)
-			publishCurrentGraph(mainWorktreeID, dir, opts, b, formatter)
+			b.archiveWorkingSetWithCommitHistory(worktreeID, commits)
+			publishCurrentGraph(worktreeID, dir, opts, b, formatter)
+		case "removeWorktree":
+			beforeArchive = resumedArchivePayload(t, b).WorkingSnapshots
+			runGit(t, repo, "worktree", "remove", "--force", dir)
+			publishCurrentGraph(worktreeID, dir, opts, b, formatter)
 		default:
 			t.Fatalf("unknown operation %q", op)
 		}
@@ -84,14 +101,23 @@ func replayResumedArchive(t *testing.T, operations []string, expected string) {
 	require.Empty(t, graph.WorkingSnapshots)
 	require.Len(t, graph.PastCollections, 1)
 	collection := graph.PastCollections[0]
-	list := readRestartSessionList(t, b, dir)
+	require.Equal(t, worktreeID, collection.WorktreeID)
+	index := slices.IndexFunc(graph.Worktrees, func(w protocol.WorktreeDescriptor) bool { return w.ID == worktreeID })
+	require.NotEqual(t, -1, index)
+	require.Equal(t, !removed, graph.Worktrees[index].Active)
+	list := readRestartSessionList(t, b, repo)
 	require.Len(t, list, 1)
 	require.Equal(t, list[0].ID, collection.SessionID)
-	require.Equal(t, "committed", list[0].ClosedReason)
 	var saved protocol.PersistedSessionDetail
-	readRestartRoute(t, b, dir, sessionPath(collection.SessionID), &saved)
+	readRestartRoute(t, b, repo, sessionPath(collection.SessionID), &saved)
 	require.Len(t, saved.Snapshots, len(graphs))
-	require.Len(t, saved.Commits, 1)
+	if removed {
+		require.Equal(t, "worktree_removed", list[0].ClosedReason)
+		require.Empty(t, saved.Commits)
+	} else {
+		require.Equal(t, "committed", list[0].ClosedReason)
+		require.Len(t, saved.Commits, 1)
+	}
 
 	var timeline []string
 	for _, snapshot := range collection.Snapshots {
@@ -99,7 +125,7 @@ func replayResumedArchive(t *testing.T, operations []string, expected string) {
 	}
 	actual := fmt.Sprintf("(entries = %d, timeline = [%s])", len(graph.PastCollections), strings.Join(timeline, ", "))
 	require.Equal(t, expected, actual)
-	require.Equal(t, beforeCommit, collection.Snapshots[len(collection.Snapshots)-len(beforeCommit):])
+	require.Equal(t, beforeArchive, collection.Snapshots[len(collection.Snapshots)-len(beforeArchive):])
 }
 
 func TestWatchResumedArchiveRecoversSnapshotsAfterWorkingRollover(t *testing.T) {
