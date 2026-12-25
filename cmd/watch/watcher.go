@@ -51,6 +51,7 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 	var debounceTimer *time.Timer
 	var debounceC <-chan time.Time
 	var restoreWatches bool
+	var retryRebuild bool
 	// armDebounce defers a rebuild until debounceInterval has passed with no
 	// further relevant activity. Filesystem events, overflow recovery, and Git
 	// polling share this timer so a burst schedules one rebuild after the
@@ -201,6 +202,10 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 			}
 			dirtySources := sampleDirtySources(state)
 			if state == lastGitState && state.HEAD == lastHEAD && dirtySources == lastDirtySources {
+				// A file can return with the same contents sampled before a failed rebuild.
+				if retryRebuild && debounceTimer == nil {
+					armDebounce()
+				}
 				continue
 			}
 			if err := observeHEAD(state.HEAD); err != nil {
@@ -229,7 +234,7 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 					fmt.Fprintf(os.Stderr, "failed to restore directory watches: %v\n", err)
 				}
 			}
-			publishCurrentGraphWhen(worktreeID, worktreePath, opts, b, formatter, confirmGraphHEAD)
+			retryRebuild = publishCurrentGraphWhen(worktreeID, worktreePath, opts, b, formatter, confirmGraphHEAD)
 		}
 	}
 }
@@ -250,32 +255,32 @@ func publishCurrentGraph(worktreeID, worktreePath string, opts *watchOptions, b 
 	publishCurrentGraphWhen(worktreeID, worktreePath, opts, b, formatter, nil)
 }
 
-func publishCurrentGraphWhen(worktreeID, worktreePath string, opts *watchOptions, b *broker, formatter formatters.Formatter, confirmUpdate func() bool) {
+// publishCurrentGraphWhen reports whether the watcher should retry a missing source on the next poll.
+func publishCurrentGraphWhen(worktreeID, worktreePath string, opts *watchOptions, b *broker, formatter formatters.Formatter, confirmUpdate func() bool) bool {
 	if finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
-		return
+		return false
 	}
 	if isLinkedWorktreeTeardownSnapshot(worktreePath) {
 		b.markWorktreeFinished(worktreeID)
-		return
+		return false
 	}
 
 	dot, err := buildGraph(worktreePath, opts, formatter)
 	clean := errors.Is(err, errNoUncommittedChanges)
 	if err != nil && !clean {
 		if finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
-			return
+			return false
 		}
 		// A rebuild can lose an individual file while an editor replaces it or
-		// git worktree removal is still deleting the directory tree. A later
-		// filesystem event or poll will rebuild the resulting stable state.
+		// git worktree removal is still deleting the directory tree.
 		if errors.Is(err, fs.ErrNotExist) {
-			return
+			return true
 		}
 		fmt.Fprintf(os.Stderr, "graph rebuild error: %v\n", err)
-		return
+		return false
 	}
 	if confirmUpdate != nil && !confirmUpdate() {
-		return
+		return false
 	}
 	if clean {
 		b.setChangedFiles(worktreeID, 0)
@@ -283,12 +288,13 @@ func publishCurrentGraphWhen(worktreeID, worktreePath string, opts *watchOptions
 		if errors.Is(err, errCleanWorktree) {
 			b.reconcileCleanSessions(worktreeID)
 		}
-		return
+		return false
 	}
 	if changed, countErr := countUncommittedFiles(worktreePath); countErr == nil {
 		b.setChangedFiles(worktreeID, changed)
 	}
 	b.publish(worktreeID, dot)
+	return false
 }
 
 func finishWorktreeIfRemoved(worktreeID, worktreePath string, b *broker) bool {

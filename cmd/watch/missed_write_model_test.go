@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,11 +19,17 @@ import (
 
 type missedWriteFormatter struct {
 	formatters.Formatter
-	builds int
+	builds    int
+	nextError error
 }
 
 func (f *missedWriteFormatter) Format(graph depgraph.FileDependencyGraph, opts formatters.RenderOptions) (string, error) {
 	f.builds++
+	if f.nextError != nil {
+		err := f.nextError
+		f.nextError = nil
+		return "", err
+	}
 	return f.Formatter.Format(graph, opts)
 }
 
@@ -94,6 +101,8 @@ func replayMissedWrite(t *testing.T, untracked bool, operations []string, expect
 			require.NoError(t, err)
 			require.Equal(t, baselineInfo.Size(), info.Size())
 			require.Equal(t, baselineInfo.ModTime(), info.ModTime())
+		case "failNextBuild":
+			formatter.nextError = &fs.PathError{Op: "open", Path: app, Err: fs.ErrNotExist}
 		case "poll":
 			state, err := git.GetRepositoryStateSignature(dir)
 			require.NoError(t, err)
