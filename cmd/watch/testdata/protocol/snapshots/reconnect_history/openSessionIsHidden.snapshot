@@ -1,0 +1,3 @@
+test openSessionIsHidden
+  observe([attach])
+  returns (entries = 0, source = hidden)

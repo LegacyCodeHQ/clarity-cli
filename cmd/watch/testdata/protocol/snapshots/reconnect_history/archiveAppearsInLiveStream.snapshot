@@ -1,0 +1,3 @@
+test archiveAppearsInLiveStream
+  observe([attach, archive, reconnect])
+  returns (entries = 1, source = collection)

@@ -1,0 +1,45 @@
+type Count: int
+type Presence: absent | present
+op Presence: ==
+
+type Operation: attach | archive | reconnect | restart
+type Trace: list<Operation>
+type History: (saved: Presence, collection: Presence, catalog: Presence)
+type Source: hidden | collection | session
+type View: (entries: Count, source: Source)
+
+let initial: History = (saved = absent, collection = absent, catalog = absent)
+
+entry fn observe(trace: Trace): View {
+  let history: History = for operation in trace with state = initial {
+    match operation {
+      attach => (state with catalog = state.saved)
+      archive => (saved = present, collection = present, catalog = state.catalog)
+      reconnect => state
+      restart => (saved = state.saved, collection = absent, catalog = state.saved)
+    }
+  }
+  return if history.collection == present {
+    (entries = 1, source = collection)
+  } else if history.catalog == present {
+    (entries = 1, source = session)
+  } else {
+    (entries = 0, source = hidden)
+  }
+}
+
+test openSessionIsHidden {
+  observe([attach])
+}
+
+test archiveAppearsInLiveStream {
+  observe([attach, archive, reconnect])
+}
+
+test archiveAndCatalogShowOneEntry {
+  observe([attach, archive, attach])
+}
+
+test archiveRemainsSelectableAfterRestart {
+  observe([attach, archive, restart])
+}
