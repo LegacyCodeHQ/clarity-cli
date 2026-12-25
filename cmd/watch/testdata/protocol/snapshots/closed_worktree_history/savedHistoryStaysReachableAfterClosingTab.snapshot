@@ -1,0 +1,3 @@
+test savedHistoryStaysReachableAfterClosingTab
+  observe([recordA, recordB, removeWorktree, closeTab])
+  returns (tab = closed, entries = 1, source = savedSession, owner = originalWorktree, timeline = [a, b])

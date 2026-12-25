@@ -1,0 +1,3 @@
+test finishedWorktreeShowsItsArchive
+  observe([recordA, recordB, removeWorktree])
+  returns (tab = finished, entries = 1, source = collection, owner = originalWorktree, timeline = [a, b])

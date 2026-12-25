@@ -1,0 +1,41 @@
+type Count: int
+type Graph: a | b
+type Timeline: list<Graph>
+type Tab: watching | finished | closed
+type Source: hidden | collection | savedSession
+type Label: noWorktree | originalWorktree
+type Operation: recordA | recordB | removeWorktree | closeTab | reloadViewer
+type Trace: list<Operation>
+type State: (tab: Tab, saved: Timeline)
+type View: (tab: Tab, entries: Count, source: Source, owner: Label, timeline: Timeline)
+
+let initial: State = (tab = watching, saved = [])
+
+entry fn observe(trace: Trace): View {
+  let history: State = for operation in trace with state = initial {
+    match operation {
+      recordA => (state with saved = [a])
+      recordB => (state with saved = [a, b])
+      removeWorktree => (state with tab = finished)
+      closeTab => (state with tab = closed)
+      reloadViewer => state
+    }
+  }
+  return match history.tab {
+    watching => (tab = watching, entries = 0, source = hidden, owner = noWorktree, timeline = [])
+    finished => (tab = finished, entries = 1, source = collection, owner = originalWorktree, timeline = history.saved)
+    closed => (tab = closed, entries = 1, source = savedSession, owner = originalWorktree, timeline = history.saved)
+  }
+}
+
+test finishedWorktreeShowsItsArchive {
+  observe([recordA, recordB, removeWorktree])
+}
+
+test savedHistoryStaysReachableAfterClosingTab {
+  observe([recordA, recordB, removeWorktree, closeTab])
+}
+
+test closingTabSurvivesViewerReload {
+  observe([recordA, recordB, removeWorktree, closeTab, reloadViewer])
+}
