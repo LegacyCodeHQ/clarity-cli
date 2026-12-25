@@ -1,0 +1,3 @@
+test replacementAfterObservedRemoval
+  observe([removeWorktree, reconcile, recreateWorktree, reconcile, lateOriginalGraph])
+  returns (tabs = 2, originalLive = 0, originalArchived = 1, replacementLive = 1)

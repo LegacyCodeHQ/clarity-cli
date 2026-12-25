@@ -1,0 +1,3 @@
+test branchSwitchKeepsWorktreeIdentity
+  observe([switchBranch, reconcile])
+  returns (tabs = 1, originalLive = 1, originalArchived = 0, replacementLive = 0)

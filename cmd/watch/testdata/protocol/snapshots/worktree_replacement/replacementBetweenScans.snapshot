@@ -1,0 +1,3 @@
+test replacementBetweenScans
+  observe([removeWorktree, recreateWorktree, reconcile, lateOriginalGraph, reconcile])
+  returns (tabs = 2, originalLive = 0, originalArchived = 1, replacementLive = 1)

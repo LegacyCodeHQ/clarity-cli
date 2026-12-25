@@ -1,0 +1,65 @@
+type Count: int
+op Count: +
+
+type Disk: original | missing | replacement
+type OldTab: active | frozen
+type NewTab: absent | watching
+type Operation: removeWorktree | recreateWorktree | reconcile | lateOriginalGraph | switchBranch
+type Operations: list<Operation>
+type State: (disk: Disk, oldTab: OldTab, newTab: NewTab, originalLive: Count, originalArchived: Count, replacementLive: Count)
+type View: (tabs: Count, originalLive: Count, originalArchived: Count, replacementLive: Count)
+
+let initial: State = (disk = original, oldTab = active, newTab = absent, originalLive = 1, originalArchived = 0, replacementLive = 0)
+
+fn finishOriginal(state: State): State {
+  return match state.oldTab {
+    active => (state with oldTab = frozen, originalLive = 0, originalArchived = state.originalLive)
+    frozen => state
+  }
+}
+
+fn reconcileWorktrees(state: State): State {
+  return match state.disk {
+    original => state
+    missing => finishOriginal(state)
+    replacement => match state.newTab {
+      absent => {
+        let finished: State = finishOriginal(state)
+        (finished with newTab = watching, replacementLive = 1)
+      }
+      watching => state
+    }
+  }
+}
+
+entry fn observe(operations: Operations): View {
+  let state: State = for operation in operations with watch = initial {
+    match operation {
+      removeWorktree => (watch with disk = missing)
+      recreateWorktree => (watch with disk = replacement)
+      reconcile => reconcileWorktrees(watch)
+      lateOriginalGraph => match watch.oldTab {
+        active => (watch with originalLive = watch.originalLive + 1)
+        frozen => watch
+      }
+      switchBranch => watch
+    }
+  }
+  let tabs: Count = match state.newTab {
+    absent => 1
+    watching => 2
+  }
+  return (tabs = tabs, originalLive = state.originalLive, originalArchived = state.originalArchived, replacementLive = state.replacementLive)
+}
+
+test replacementAfterObservedRemoval {
+  observe([removeWorktree, reconcile, recreateWorktree, reconcile, lateOriginalGraph])
+}
+
+test replacementBetweenScans {
+  observe([removeWorktree, recreateWorktree, reconcile, lateOriginalGraph, reconcile])
+}
+
+test branchSwitchKeepsWorktreeIdentity {
+  observe([switchBranch, reconcile])
+}
