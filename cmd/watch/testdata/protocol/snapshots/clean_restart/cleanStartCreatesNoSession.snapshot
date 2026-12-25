@@ -1,0 +1,3 @@
+test cleanStartCreatesNoSession
+  observe([seed])
+  returns (sessions = 0, saved = 0, live = 0, disposition = none)

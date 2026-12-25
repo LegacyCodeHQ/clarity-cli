@@ -1,0 +1,48 @@
+type Count: int
+type Worktree: clean | dirty
+type Disposition: none | open | stale
+type Operation: edit | stop | commitOffline | seed
+type Trace: list<Operation>
+type State: (worktree: Worktree, sessions: Count, saved: Count, live: Count, disposition: Disposition)
+type View: (sessions: Count, saved: Count, live: Count, disposition: Disposition)
+
+let initial: State = (worktree = clean, sessions = 0, saved = 0, live = 0, disposition = none)
+
+fn seedGraph(state: State): State {
+  return match state.worktree {
+    dirty => (state with live = 1)
+    clean => match state.disposition {
+      open => (state with disposition = stale)
+      stale => state
+      none => state
+    }
+  }
+}
+
+entry fn observe(trace: Trace): View {
+  let state: State = for operation in trace with history = initial {
+    match operation {
+      edit => (worktree = dirty, sessions = 1, saved = 1, live = 1, disposition = open)
+      stop => (history with live = 0)
+      commitOffline => (history with worktree = clean)
+      seed => seedGraph(history)
+    }
+  }
+  return (sessions = state.sessions, saved = state.saved, live = state.live, disposition = state.disposition)
+}
+
+test cleanRestartClosesSavedSession {
+  observe([edit, stop, commitOffline, seed])
+}
+
+test subsequentCleanRebuildKeepsSavedSessionClosed {
+  observe([edit, stop, commitOffline, seed, seed])
+}
+
+test unchangedDirtyRestartResumesSavedSession {
+  observe([edit, stop, seed])
+}
+
+test cleanStartCreatesNoSession {
+  observe([seed])
+}

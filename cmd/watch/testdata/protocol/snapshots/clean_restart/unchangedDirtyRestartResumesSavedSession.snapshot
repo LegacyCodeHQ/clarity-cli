@@ -1,0 +1,3 @@
+test unchangedDirtyRestartResumesSavedSession
+  observe([edit, stop, seed])
+  returns (sessions = 1, saved = 1, live = 1, disposition = open)
