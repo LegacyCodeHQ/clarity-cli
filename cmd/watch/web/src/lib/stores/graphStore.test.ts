@@ -1,0 +1,89 @@
+/// <reference types="vite/client" />
+import { get } from 'svelte/store';
+import { afterEach, expect, it, vi } from 'vitest';
+import { normalizeGraphStreamPayload } from '../protocol/viewerProtocol';
+import { graphStore, viewModel } from './graphStore';
+
+const model = import.meta.glob<string>('../../../../testdata/protocol/snapshots/reconnect_history/*.snapshot', {
+  eager: true,
+  query: '?raw',
+  import: 'default',
+});
+const timestamp = '2026-02-12T10:00:00Z';
+const openSession = { id: 1, worktreeId: 'main', runId: 1, number: 1, createdAt: timestamp };
+const savedSession = { ...openSession, closedAt: timestamp, closedReason: 'committed', commitCount: 1 };
+const savedGraph = 'digraph { saved; }';
+const snapshot = { id: 1, worktreeId: 'main', timestamp, dot: savedGraph };
+const graphEvent = (streamId: string, archived = false) => normalizeGraphStreamPayload({
+  streamId,
+  worktrees: [{ id: 'main', kind: 'main', active: true }],
+  workingSnapshots: archived || streamId !== 'before' ? [] : [snapshot],
+  pastCollections: archived
+    ? [{ id: 1, worktreeId: 'main', timestamp, snapshots: [snapshot], sessionId: 1 }]
+    : [],
+});
+
+function expectHistory(scenario: string) {
+  const path = `../../../../testdata/protocol/snapshots/reconnect_history/${scenario}.snapshot`;
+  const expected = /^  returns (.+)$/m.exec(model[path] ?? '')?.[1];
+  const options = get(viewModel).sourceOptions.filter(option => option.value !== 'live');
+  const source = options[0]?.value.split(':')[0] ?? 'hidden';
+  expect(`(entries = ${options.length}, source = ${source})`).toBe(expected);
+}
+
+afterEach(() => {
+  graphStore.reset();
+  vi.unstubAllGlobals();
+});
+
+it('keeps a saved session selectable after a restart of the graph stream', async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json([openSession]))
+    .mockResolvedValueOnce(Response.json([savedSession]))
+    .mockResolvedValueOnce(Response.json({
+      ...savedSession,
+      snapshots: [{ position: 0, source: savedGraph, format: 'dot', kind: 'baseline', createdAt: timestamp }],
+    }));
+  vi.stubGlobal('fetch', fetch);
+
+  graphStore.mergePayload(graphEvent('before'));
+  await vi.waitFor(() => expect(get(graphStore).persistedSessions).toHaveLength(1));
+  expectHistory('openSessionIsHidden');
+
+  graphStore.mergePayload(graphEvent('before', true));
+  graphStore.mergePayload(graphEvent('before', true));
+  expectHistory('archiveAppearsInLiveStream');
+  expect(fetch).toHaveBeenCalledTimes(1);
+
+  graphStore.mergePayload(graphEvent('after'));
+  await vi.waitFor(() => expectHistory('archiveRemainsSelectableAfterRestart'));
+  expect(fetch.mock.calls).toEqual([['/sessions'], ['/sessions']]);
+  graphStore.onSourceChange('session:1');
+  await vi.waitFor(() => expect(get(viewModel).renderDot).toBe(savedGraph));
+  expect(fetch).toHaveBeenLastCalledWith('/sessions/1');
+});
+
+it('shows an archive once when both the stream and the session list include it', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([savedSession])));
+  graphStore.mergePayload(graphEvent('before', true));
+  await vi.waitFor(() => expect(get(graphStore).persistedSessions).toHaveLength(1));
+  expectHistory('archiveAndCatalogShowOneEntry');
+});
+
+it('ignores a session list response from before the restart', async () => {
+  let finishOldRequest!: (response: Response) => void;
+  const oldRequest = new Promise<Response>(resolve => { finishOldRequest = resolve; });
+  const fetch = vi.fn().mockReturnValueOnce(oldRequest)
+    .mockResolvedValueOnce(Response.json([savedSession]));
+  vi.stubGlobal('fetch', fetch);
+
+  graphStore.mergePayload(graphEvent('before'));
+  graphStore.mergePayload(graphEvent('after'));
+  await vi.waitFor(() => expectHistory('archiveRemainsSelectableAfterRestart'));
+
+  const staleResponse = Response.json([openSession]);
+  const readStaleList = vi.spyOn(staleResponse, 'json').mockResolvedValue([openSession]);
+  finishOldRequest(staleResponse);
+  await vi.waitFor(() => expect(readStaleList).toHaveBeenCalledOnce());
+  expectHistory('archiveRemainsSelectableAfterRestart');
+});

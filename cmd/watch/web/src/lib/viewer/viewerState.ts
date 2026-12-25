@@ -46,8 +46,8 @@ export interface ViewerState {
   liveSnapshotIndex: number | null;
 
   // Persisted session history (CLR-98/99): a project-wide, metadata-only
-  // listing fetched once on attach (GET /sessions) — every worktree, every
-  // past `clarity watch` run. Selecting one of these is a third,
+  // listing fetched on attach and after broker restarts (GET /sessions). It spans
+  // every worktree and run. Selecting one of these is a third,
   // mutually-exclusive mode alongside the live working set and an
   // in-memory collection; see selectedPersistedSessionID.
   persistedSessions: PersistedSessionSummary[];

@@ -24,8 +24,8 @@ import {
 import { parseSelectionFromSearch, buildSearchFromState, type URLSelection } from '../viewer/urlSelection';
 import {
   normalizePersistedSessionDetail,
+  normalizePersistedSessionList,
   type GraphStreamPayload,
-  type PersistedSessionSummary,
 } from '../protocol/viewerProtocol';
 
 // Fetches one persisted session's full content on demand (CLR-98/99) —
@@ -71,6 +71,27 @@ function createGraphStore() {
 
   const { subscribe, update } = writable<ViewerState>(initialState);
   let dwellTimer: ReturnType<typeof setTimeout> | null = null;
+  let sessionListRequest: symbol | null = null;
+
+  async function refreshPersistedSessions() {
+    const request = Symbol();
+    sessionListRequest = request;
+    try {
+      const response = await fetch('/sessions');
+      // A 404 means the current broker has persistence disabled.
+      if (!response.ok && response.status !== 404) {
+        return;
+      }
+      const sessions = response.ok ? normalizePersistedSessionList(await response.json()) : [];
+      if (sessionListRequest === request) {
+        update(state => setPersistedSessions(state, sessions));
+      }
+    } catch (err) {
+      if (sessionListRequest === request) {
+        console.error('Failed to fetch persisted sessions:', err);
+      }
+    }
+  }
 
   // Reflects the current selection into the URL (via replaceState, so
   // scrubbing/switching sessions doesn't spam the back-button history) each
@@ -98,7 +119,11 @@ function createGraphStore() {
     subscribe,
 
     mergePayload: (payload: GraphStreamPayload) => {
+      let refreshSessions = sessionListRequest === null;
       applyAndSync((state) => {
+        // After a restart, archives from the old stream are only in the database.
+        refreshSessions ||= payload.streamId !== undefined
+          && state.streamId !== payload.streamId;
         if (!pendingSelection) {
           return mergePayload(state, payload);
         }
@@ -117,6 +142,9 @@ function createGraphStore() {
         pendingSelection = null;
         return seeded;
       });
+      if (refreshSessions) {
+        void refreshPersistedSessions();
+      }
     },
 
     onSliderInput: (rawValue: string) => {
@@ -160,15 +188,8 @@ function createGraphStore() {
       }, UNSEEN_DWELL_MS);
     },
 
-    // Replaces the eager, metadata-only persisted-session listing (CLR-98's
-    // GET /sessions), fetched once on attach — see App.svelte. Doesn't
-    // touch the URL: the listing alone never changes what's selected/
-    // rendered, only what getSourceOptions offers.
-    setPersistedSessions: (sessions: PersistedSessionSummary[]) => {
-      update(state => setPersistedSessions(state, sessions));
-    },
-
     reset: () => {
+      sessionListRequest = null;
       update(() => initialState);
     },
   };
