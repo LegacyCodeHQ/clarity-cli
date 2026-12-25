@@ -1,0 +1,3 @@
+test debounceThenPollDoesNotArchiveTwice
+  observe([notify, commitChanges, quiet, poll, quiet, poll])
+  returns (working = 0, archived = 1, commits = 1)

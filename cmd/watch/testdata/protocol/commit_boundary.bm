@@ -1,0 +1,60 @@
+type Count: int
+type Disk: dirty | clean
+type Head: beforeCommit | commitPending | commitObserved
+type Operation: nearPoll | notify | commitChanges | discardChanges | editAgain | quiet | poll
+type Operations: list<Operation>
+type State: (disk: Disk, head: Head, working: Count, archived: Count, commits: Count)
+type View: (working: Count, archived: Count, commits: Count)
+
+let initial: State = (disk = dirty, head = beforeCommit, working = 1, archived = 0, commits = 0)
+
+fn observeHead(state: State): State {
+  return match state.head {
+    beforeCommit => state
+    commitPending => (state with head = commitObserved, working = 0, archived = state.working, commits = 1)
+    commitObserved => state
+  }
+}
+
+fn publishGraph(state: State): State {
+  let current: State = observeHead(state)
+  return match current.disk {
+    clean => (current with working = 0)
+    dirty => (current with working = 1)
+  }
+}
+
+entry fn observe(operations: Operations): View {
+  let state: State = for operation in operations with watch = initial {
+    match operation {
+      nearPoll => watch
+      notify => watch
+      commitChanges => (watch with disk = clean, head = commitPending)
+      discardChanges => (watch with disk = clean)
+      editAgain => (watch with disk = dirty)
+      quiet => publishGraph(watch)
+      poll => observeHead(watch)
+    }
+  }
+  return (working = state.working, archived = state.archived, commits = state.commits)
+}
+
+test debounceBeforePoll {
+  observe([notify, commitChanges, quiet])
+}
+
+test debounceThenPollDoesNotArchiveTwice {
+  observe([notify, commitChanges, quiet, poll, quiet, poll])
+}
+
+test pollBeforeDebounce {
+  observe([nearPoll, notify, commitChanges, poll, quiet, poll])
+}
+
+test cleanWithoutCommitDiscardsWorkingGraph {
+  observe([notify, discardChanges, quiet, poll, quiet])
+}
+
+test editAfterCommitStaysInNewWorkingSet {
+  observe([notify, commitChanges, editAgain, quiet, poll, quiet, poll])
+}

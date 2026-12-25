@@ -1,0 +1,3 @@
+test debounceBeforePoll
+  observe([notify, commitChanges, quiet])
+  returns (working = 0, archived = 1, commits = 1)
