@@ -1,0 +1,3 @@
+test retriesFailedRebuildOnUnchangedPoll
+  observe([writeB, poll, failNextBuild, quiet, poll, quiet, poll, quiet])
+  returns (visible = 2, published = 2, builds = 3)

@@ -1,0 +1,3 @@
+test keepsPreviousGraphUntilMissingSourceCanBeRead
+  observe([writeB, poll, failNextBuild, quiet])
+  returns (visible = 1, published = 1, builds = 2)

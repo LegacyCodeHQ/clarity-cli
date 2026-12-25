@@ -4,19 +4,24 @@ op Graph: ==
 type Count: int
 op Count: +
 
-type Rebuild: idle | pending
-type Operation: writeB | restoreA | writeBWithSameMetadata | poll | quiet
+type Rebuild: idle | pending | retry
+type SourceRead: available | missing
+type Operation: writeB | restoreA | writeBWithSameMetadata | failNextBuild | poll | quiet
 type Operations: list<Operation>
-type State: (disk: Graph, observed: Graph, visible: Graph, published: Count, builds: Count, rebuild: Rebuild)
+type State: (disk: Graph, observed: Graph, visible: Graph, published: Count, builds: Count, rebuild: Rebuild, sourceRead: SourceRead)
 type View: (visible: Graph, published: Count, builds: Count)
 
 let graphA: Graph = 1
 let graphB: Graph = 2
-let initial: State = (disk = graphA, observed = graphA, visible = graphA, published = 1, builds = 1, rebuild = idle)
+let initial: State = (disk = graphA, observed = graphA, visible = graphA, published = 1, builds = 1, rebuild = idle, sourceRead = available)
 
 fn pollDisk(state: State): State {
   return if state.disk == state.observed {
-    state
+    match state.rebuild {
+      idle => state
+      pending => state
+      retry => (state with rebuild = pending)
+    }
   } else {
     (state with observed = state.disk, rebuild = pending)
   }
@@ -37,10 +42,15 @@ entry fn observe(operations: Operations): View {
       writeB => (watch with disk = graphB)
       restoreA => (watch with disk = graphA)
       writeBWithSameMetadata => (watch with disk = graphB)
+      failNextBuild => (watch with sourceRead = missing)
       poll => pollDisk(watch)
       quiet => match watch.rebuild {
         idle => watch
-        pending => publishGraph(watch)
+        retry => watch
+        pending => match watch.sourceRead {
+          available => publishGraph(watch)
+          missing => (watch with builds = watch.builds + 1, rebuild = retry, sourceRead = available)
+        }
       }
     }
   }
@@ -69,4 +79,16 @@ test unchangedDirtyFileDoesNotRebuild {
 
 test restoredBytesDoNotRebuild {
   observe([writeB, restoreA, poll, quiet])
+}
+
+test keepsPreviousGraphUntilMissingSourceCanBeRead {
+  observe([writeB, poll, failNextBuild, quiet])
+}
+
+test retriesFailedRebuildOnUnchangedPoll {
+  observe([writeB, poll, failNextBuild, quiet, poll, quiet, poll, quiet])
+}
+
+test retriesAfterTwoMissingSourceFailures {
+  observe([writeB, poll, failNextBuild, quiet, poll, failNextBuild, quiet, poll, quiet])
 }
