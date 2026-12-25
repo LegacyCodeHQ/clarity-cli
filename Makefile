@@ -93,8 +93,10 @@ test-web:
 test-update-golden:
 	go test ./tests/litmus/... ./tests/integration/graph/... ./tests/languagespecs/... ./cmd/show/formatters/... ./cmd/languages/... -args -update
 
-# Run tests with coverage percentage (excludes cmd packages which have no tests)
+# Run tests with coverage percentage (excludes cmd packages).
 test-coverage:
+	@# Build covdata once before parallel package tests use the shared Go cache (golang/go#78204).
+	@go tool -n covdata >/dev/null
 	@go list ./... | grep -Ev '/cmd($$|/)' | xargs go test -cover
 
 # Generate coverage profile (exclude cmd packages as they have no tests)
