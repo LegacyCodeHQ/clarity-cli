@@ -1,0 +1,3 @@
+test historicalLinksDoNotEraseSurvivingCycle
+  edges([deleteC, addShortCycle])
+  returns (bPath = original, aToB = (style = cycle, label = hidden), bToA = (style = cycle, label = hidden), bToC = (style = historical, label = hidden), cToA = (style = historical, label = hidden), testToA = (style = ordinary, label = hidden), phantomToSource = (style = absent, label = hidden))

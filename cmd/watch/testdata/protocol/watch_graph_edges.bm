@@ -1,0 +1,82 @@
+type Presence: yes | no
+op Presence: ==
+type Labels: hidden | shown
+type Style: absent | ordinary | cycle | historical | phantom
+type Edge: (style: Style, label: Labels)
+type BPath: original | moved
+type Edit: removeForward | removeBack | addShortCycle | deleteC | showLabels | addPhantom | moveB
+type Edits: list<Edit>
+type State: (forward: Presence, back: Presence, shortCycle: Presence, cDeleted: Presence, labels: Labels, testPhantom: Presence, bPath: BPath)
+type View: (bPath: BPath, aToB: Edge, bToA: Edge, bToC: Edge, cToA: Edge, testToA: Edge, phantomToSource: Edge)
+
+let initial: State = (forward = yes, back = yes, shortCycle = no, cDeleted = no, labels = hidden, testPhantom = no, bPath = original)
+let missing: Edge = (style = absent, label = hidden)
+
+fn cycleEdge(inCycle: Presence, labels: Labels): Edge {
+  return if inCycle == yes {
+    (style = cycle, label = labels)
+  } else {
+    (style = ordinary, label = labels)
+  }
+}
+
+entry fn edges(edits: Edits): View {
+  let state: State = for edit in edits with graph = initial {
+    match edit {
+      removeForward => (graph with forward = no)
+      removeBack => (graph with back = no)
+      addShortCycle => (graph with shortCycle = yes)
+      deleteC => (graph with cDeleted = yes)
+      showLabels => (graph with labels = shown)
+      addPhantom => (graph with testPhantom = yes)
+      moveB => (graph with bPath = moved)
+    }
+  }
+  let triangle: Presence = if state.forward == yes and state.back == yes and state.cDeleted == no { yes } else { no }
+  let aToB: Edge = if state.forward == no {
+    missing
+  } else if state.shortCycle == yes {
+    cycleEdge(yes, state.labels)
+  } else {
+    cycleEdge(triangle, state.labels)
+  }
+  let bToA: Edge = if state.shortCycle == yes { cycleEdge(state.forward, state.labels) } else { missing }
+  let bToC: Edge = if state.cDeleted == yes { (style = historical, label = state.labels) } else { cycleEdge(triangle, state.labels) }
+  let cToA: Edge = if state.cDeleted == yes {
+    (style = historical, label = state.labels)
+  } else if state.back == no {
+    missing
+  } else {
+    cycleEdge(triangle, state.labels)
+  }
+  let phantomToSource: Edge = if state.testPhantom == yes { (style = phantom, label = hidden) } else { missing }
+  return (bPath = state.bPath, aToB = aToB, bToA = bToA, bToC = bToC, cToA = cToA, testToA = (style = ordinary, label = state.labels), phantomToSource = phantomToSource)
+}
+
+test liveCycleDoesNotStyleIncomingTestDependency {
+  edges([])
+}
+
+test removingAnImportBreaksTheCycle {
+  edges([removeForward, showLabels])
+}
+
+test deletingAFileKeepsBothHistoricalDirections {
+  edges([deleteC, showLabels])
+}
+
+test historicalLinksDoNotEraseSurvivingCycle {
+  edges([deleteC, addShortCycle])
+}
+
+test historicalLinksComeFromHeadAfterAnUncommittedEdit {
+  edges([removeBack, deleteC])
+}
+
+test stagedRenameRetargetsEdgesAndLabels {
+  edges([moveB, showLabels])
+}
+
+test phantomKeepsItsOwnStyleAndDirectionBesideOtherEdges {
+  edges([deleteC, addShortCycle, addPhantom, showLabels])
+}

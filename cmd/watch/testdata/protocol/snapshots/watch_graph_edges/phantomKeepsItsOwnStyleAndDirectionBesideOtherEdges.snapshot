@@ -1,0 +1,3 @@
+test phantomKeepsItsOwnStyleAndDirectionBesideOtherEdges
+  edges([deleteC, addShortCycle, addPhantom, showLabels])
+  returns (bPath = original, aToB = (style = cycle, label = shown), bToA = (style = cycle, label = shown), bToC = (style = historical, label = shown), cToA = (style = historical, label = shown), testToA = (style = ordinary, label = shown), phantomToSource = (style = phantom, label = hidden))

@@ -1,0 +1,3 @@
+test deletingAFileKeepsBothHistoricalDirections
+  edges([deleteC, showLabels])
+  returns (bPath = original, aToB = (style = ordinary, label = shown), bToA = (style = absent, label = hidden), bToC = (style = historical, label = shown), cToA = (style = historical, label = shown), testToA = (style = ordinary, label = shown), phantomToSource = (style = absent, label = hidden))
