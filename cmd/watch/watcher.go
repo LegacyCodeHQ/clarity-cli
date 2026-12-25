@@ -31,15 +31,27 @@ func watchAndRebuild(ctx context.Context, worktreeID, worktreePath string, opts 
 		return fmt.Errorf("failed to watch directories: %w", err)
 	}
 
+	return runWatchLoop(ctx, worktreeID, worktreePath, opts, b, formatter, watchNotifications{
+		events: watcher.Events,
+		errors: watcher.Errors,
+		add:    watcher.Add,
+	})
+}
+
+type watchNotifications struct {
+	events <-chan fsnotify.Event
+	errors <-chan error
+	add    watchDirAdder
+}
+
+func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *watchOptions, b *broker, formatter formatters.Formatter, notifications watchNotifications) error {
 	var debounceTimer *time.Timer
 	var debounceC <-chan time.Time
+	var restoreWatches bool
 	// armDebounce defers a rebuild until debounceInterval has passed with no
-	// further relevant activity. Both the fsnotify event branch and the
-	// git-state poll branch below call this instead of rebuilding directly,
-	// so a burst from either source (or both, interleaved) coalesces into a
-	// single rebuild once the tree actually goes quiet, rather than each
-	// source independently sampling whatever transient state exists at the
-	// moment it fires.
+	// further relevant activity. Filesystem events, overflow recovery, and Git
+	// polling share this timer so a burst schedules one rebuild after the
+	// tree goes quiet.
 	armDebounce := func() {
 		if debounceTimer == nil {
 			debounceTimer = time.NewTimer(debounceInterval)
@@ -68,7 +80,7 @@ func watchAndRebuild(ctx context.Context, worktreeID, worktreePath string, opts 
 			}
 			return nil
 
-		case event, ok := <-watcher.Events:
+		case event, ok := <-notifications.events:
 			if !ok {
 				return nil
 			}
@@ -78,7 +90,7 @@ func watchAndRebuild(ctx context.Context, worktreeID, worktreePath string, opts 
 			// observed. Re-evaluating Git ignores here also covers generated
 			// directories that appear after startup.
 			if event.Has(fsnotify.Create) {
-				if err := addIfDirectory(watcher, event.Name); err != nil {
+				if err := addIfDirectory(notifications.add, event.Name); err != nil {
 					// A directory can vanish between the Create event and
 					// this inspection — e.g. an editor's transient
 					// atomic-save scratch directory (Xcode/SwiftFormat's
@@ -96,7 +108,7 @@ func watchAndRebuild(ctx context.Context, worktreeID, worktreePath string, opts 
 
 			armDebounce()
 
-		case err, ok := <-watcher.Errors:
+		case err, ok := <-notifications.errors:
 			if !ok {
 				return nil
 			}
@@ -108,6 +120,12 @@ func watchAndRebuild(ctx context.Context, worktreeID, worktreePath string, opts 
 				continue
 			}
 			fmt.Fprintf(os.Stderr, "watcher error: %v\n", err)
+			if errors.Is(err, fsnotify.ErrEventOverflow) {
+				// Lost events can hide writes from the Git poll and leave
+				// newly created directories unwatched.
+				restoreWatches = true
+				armDebounce()
+			}
 
 		case <-gitStateTicker.C:
 			// Teardown backstop: if the worktree directory has vanished (its
@@ -153,6 +171,12 @@ func watchAndRebuild(ctx context.Context, worktreeID, worktreePath string, opts 
 			armDebounce()
 
 		case <-debounceC:
+			if restoreWatches {
+				restoreWatches = false
+				if err := addWatchDirsWithAdder(worktreePath, notifications.add); err != nil && !isMissingPath(err) {
+					fmt.Fprintf(os.Stderr, "failed to restore directory watches: %v\n", err)
+				}
+			}
 			publishCurrentGraph(worktreeID, worktreePath, opts, b, formatter)
 			// Drop the timer too so the next event takes the
 			// `debounceTimer == nil` branch and re-arms debounceC.
@@ -367,7 +391,7 @@ func extractHEADSignature(repositoryStateSignature string) string {
 	return strings.TrimSpace(headLine)
 }
 
-func addIfDirectory(watcher *fsnotify.Watcher, path string) error {
+func addIfDirectory(add watchDirAdder, path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		if isMissingPath(err) {
@@ -376,7 +400,7 @@ func addIfDirectory(watcher *fsnotify.Watcher, path string) error {
 		return err
 	}
 	if info.IsDir() {
-		return addWatchDirs(watcher, path)
+		return addWatchDirsWithAdder(path, add)
 	}
 	return nil
 }

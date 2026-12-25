@@ -1,0 +1,3 @@
+test recoversWithUnchangedGitStatus
+  observe([lostWriteB, unchangedPoll, overflow, quiet])
+  returns (visible = 2, published = 2, directory = absent)

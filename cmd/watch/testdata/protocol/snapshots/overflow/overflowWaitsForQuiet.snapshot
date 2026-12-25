@@ -1,0 +1,3 @@
+test overflowWaitsForQuiet
+  observe([lostWriteB, overflow])
+  returns (visible = 1, published = 1, directory = absent)

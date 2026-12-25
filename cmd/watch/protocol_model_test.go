@@ -18,18 +18,7 @@ func TestWatchProtocolLifecycleModel(t *testing.T) {
 
 	for _, fixture := range fixtures {
 		t.Run(strings.TrimSuffix(filepath.Base(fixture), ".snapshot"), func(t *testing.T) {
-			data, err := os.ReadFile(fixture)
-			require.NoError(t, err)
-
-			// Buttermilk records the operation list and its final subscription view.
-			lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-			require.Len(t, lines, 3)
-			call, ok := strings.CutPrefix(strings.TrimSpace(lines[1]), "subscribe([")
-			require.True(t, ok, "expected a subscribe call in %s", fixture)
-			operations, ok := strings.CutSuffix(call, "])")
-			require.True(t, ok, "expected a list of operations in %s", fixture)
-			expected, ok := strings.CutPrefix(strings.TrimSpace(lines[2]), "returns ")
-			require.True(t, ok, "expected a return value in %s", fixture)
+			operations, expected := readWatchModelSnapshot(t, fixture, "subscribe")
 
 			const linked = "wt-linked"
 			b := newBroker()
@@ -39,7 +28,7 @@ func TestWatchProtocolLifecycleModel(t *testing.T) {
 			slowClient := b.subscribe()
 			defer b.unsubscribe(slowClient)
 
-			for step, operation := range strings.Split(operations, ", ") {
+			for step, operation := range operations {
 				switch operation {
 				case "publish":
 					b.publish(linked, fmt.Sprintf("digraph { step%d }", step))
@@ -61,6 +50,24 @@ func TestWatchProtocolLifecycleModel(t *testing.T) {
 			require.Equal(t, expected, lifecycleView(payload, linked))
 		})
 	}
+}
+
+func readWatchModelSnapshot(t *testing.T, path, entry string) ([]string, string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	require.Len(t, lines, 3)
+	call, ok := strings.CutPrefix(strings.TrimSpace(lines[1]), entry+"([")
+	require.True(t, ok, "expected a %s call in %s", entry, path)
+	operations, ok := strings.CutSuffix(call, "])")
+	require.True(t, ok, "expected a list of operations in %s", path)
+	expected, ok := strings.CutPrefix(strings.TrimSpace(lines[2]), "returns ")
+	require.True(t, ok, "expected a return value in %s", path)
+	if operations == "" {
+		return nil, expected
+	}
+	return strings.Split(operations, ", "), expected
 }
 
 func lifecycleView(payload protocol.GraphStreamPayload, linked string) string {

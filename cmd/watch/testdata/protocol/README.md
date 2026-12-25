@@ -36,3 +36,17 @@ buttermilk check cmd/watch/testdata/protocol/timeline.bm
 buttermilk test cmd/watch/testdata/protocol/timeline.bm
 npm --prefix cmd/watch/web test -- src/lib/viewer/viewerState.test.ts
 ```
+
+## Filesystem overflow recovery
+
+`overflow.bm` models disk revisions, pending recovery, and the graph visible to
+a new subscriber. The Go replay uses real edits in a temporary Git repository,
+injects watcher notifications into the production loop, and advances Go's test
+clock. It checks the published graph and whether a directory whose create
+notification was lost gets watched after the tree goes quiet.
+
+```sh
+buttermilk check cmd/watch/testdata/protocol/overflow.bm
+buttermilk test cmd/watch/testdata/protocol/overflow.bm
+go test ./cmd/watch -run '^TestWatchOverflowModel$'
+```

@@ -1,0 +1,69 @@
+type Graph: int
+op Graph: ==
+
+type Count: int
+op Count: +
+
+type Recovery: idle | pending
+type Directory: absent | unwatched | watched
+type Operation: lostWriteB | lostWriteC | lostCreate | unchangedPoll | overflow | otherError | quiet
+type Operations: list<Operation>
+type WatchState: (disk: Graph, visible: Graph, published: Count, recovery: Recovery, directory: Directory)
+type View: (visible: Graph, published: Count, directory: Directory)
+
+let graphA: Graph = 1
+let graphB: Graph = 2
+let graphC: Graph = 3
+let initial: WatchState = (disk = graphA, visible = graphA, published = 1, recovery = idle, directory = absent)
+
+fn refresh(state: WatchState): WatchState {
+  let directory: Directory = match state.directory {
+    absent => absent
+    unwatched => watched
+    watched => watched
+  }
+  let published: Count = if state.disk == state.visible {
+    state.published
+  } else {
+    state.published + 1
+  }
+  return (state with visible = state.disk, published = published, recovery = idle, directory = directory)
+}
+
+entry fn observe(operations: Operations): View {
+  let state: WatchState = for operation in operations with watch = initial {
+    match operation {
+      lostWriteB => (watch with disk = graphB)
+      lostWriteC => (watch with disk = graphC)
+      lostCreate => (watch with directory = unwatched)
+      unchangedPoll => watch
+      overflow => (watch with recovery = pending)
+      otherError => watch
+      quiet => match watch.recovery {
+        idle => watch
+        pending => refresh(watch)
+      }
+    }
+  }
+  return (visible = state.visible, published = state.published, directory = state.directory)
+}
+
+test recoversWithUnchangedGitStatus {
+  observe([lostWriteB, unchangedPoll, overflow, quiet])
+}
+
+test overflowRestoresMissedDirectoryWatch {
+  observe([lostCreate, overflow, quiet])
+}
+
+test repeatedOverflowPublishesOnlySettledGraph {
+  observe([lostWriteB, overflow, lostWriteC, overflow, quiet])
+}
+
+test overflowWaitsForQuiet {
+  observe([lostWriteB, overflow])
+}
+
+test otherErrorsDoNotScheduleRecovery {
+  observe([lostWriteB, otherError, unchangedPoll, quiet])
+}

@@ -1,0 +1,3 @@
+test overflowRestoresMissedDirectoryWatch
+  observe([lostCreate, overflow, quiet])
+  returns (visible = 1, published = 1, directory = watched)

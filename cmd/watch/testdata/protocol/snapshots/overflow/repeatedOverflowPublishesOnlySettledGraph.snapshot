@@ -1,0 +1,3 @@
+test repeatedOverflowPublishesOnlySettledGraph
+  observe([lostWriteB, overflow, lostWriteC, overflow, quiet])
+  returns (visible = 3, published = 2, directory = absent)
