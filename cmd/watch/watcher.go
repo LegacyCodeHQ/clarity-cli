@@ -304,7 +304,7 @@ func publishCurrentGraphWhen(worktreeID, worktreePath string, opts *watchOptions
 	if changed, countErr := countUncommittedFiles(worktreePath); countErr == nil {
 		b.setChangedFiles(worktreeID, changed)
 	}
-	b.publishWithCommitEvidence(worktreeID, dot, evidence)
+	b.publishWithCommitEvidence(worktreeID, worktreePath, dot, evidence)
 	return false
 }
 

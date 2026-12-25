@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,7 +32,7 @@ func replayOfflineCommit(t *testing.T, operations []string, expected string) {
 	dir := t.TempDir()
 	initGitRepo(t, dir)
 	app := filepath.Join(dir, "app.ts")
-	for _, name := range []string{"app.ts", "a.ts", "other.ts", "removed.ts"} {
+	for _, name := range []string{"app.ts", "a.ts", "b.ts", "other.ts", "removed.ts"} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("export {};\n"), 0o644))
 	}
 	runGit(t, dir, "add", ".")
@@ -42,8 +43,11 @@ func replayOfflineCommit(t *testing.T, operations []string, expected string) {
 	}
 	writeApp("import './a';\n")
 	// Exercise evidence for modified, new, and deleted files in the same commit.
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "new.ts"), []byte("export const fresh = 1;\n"), 0o644))
-	require.NoError(t, os.Remove(filepath.Join(dir, "removed.ts")))
+	sameGraph := slices.Contains(operations, "editWithSameGraph")
+	if !sameGraph {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "new.ts"), []byte("export const fresh = 1;\n"), 0o644))
+		require.NoError(t, os.Remove(filepath.Join(dir, "removed.ts")))
+	}
 
 	databasePath := filepath.Join(t.TempDir(), "sessions.db")
 	db, err := store.Open(databasePath)
@@ -80,7 +84,11 @@ func replayOfflineCommit(t *testing.T, operations []string, expected string) {
 			b = nil
 			require.NoError(t, db.Close())
 		case "commitWatched":
-			commit("app.ts", "new.ts", "removed.ts")
+			if sameGraph {
+				commit("app.ts")
+			} else {
+				commit("app.ts", "new.ts", "removed.ts")
+			}
 		case "discardThenCommitOther":
 			runGit(t, dir, "restore", "app.ts", "removed.ts")
 			require.NoError(t, os.Remove(filepath.Join(dir, "new.ts")))
@@ -94,6 +102,13 @@ func replayOfflineCommit(t *testing.T, operations []string, expected string) {
 			commit("app.ts", "new.ts", "removed.ts")
 		case "commitThenAnother":
 			runGit(t, dir, "commit", "--allow-empty", "-m", "another commit")
+		case "editAfterCommit":
+			writeApp("import './b';\n")
+		case "editWithSameGraph":
+			writeApp("import './a';\nexport const later = 2;\n")
+			rendered, err := buildGraph(dir, opts, formatter)
+			require.NoError(t, err)
+			require.Equal(t, original.Snapshots[0].Source, rendered)
 		case "seed":
 			if b == nil {
 				db, err = store.Open(databasePath)
@@ -110,7 +125,6 @@ func replayOfflineCommit(t *testing.T, operations []string, expected string) {
 	list = readRestartSessionList(t, b, dir)
 	var recovered protocol.PersistedSessionDetail
 	readRestartRoute(t, b, dir, sessionPath(originalID), &recovered)
-	require.Equal(t, original.Snapshots, recovered.Snapshots)
 	disposition := recovered.ClosedReason
 	if recovered.ClosedAt == nil {
 		disposition = "open"
@@ -118,10 +132,22 @@ func replayOfflineCommit(t *testing.T, operations []string, expected string) {
 	actual := fmt.Sprintf("(sessions = %d, saved = %d, live = %d, commits = %d, disposition = %s)",
 		len(list), len(recovered.Snapshots), len(graph.WorkingSnapshots), len(recovered.Commits), disposition)
 	require.Equal(t, expected, actual)
+	require.Equal(t, original.Snapshots, recovered.Snapshots)
 	if disposition == "committed" {
 		head, err := git.GetHEADSignature(dir)
 		require.NoError(t, err)
 		require.Equal(t, head, recovered.Commits[0].Hash)
 	}
-	require.Equal(t, uint64(1), graph.SessionListRevision)
+	if len(graph.WorkingSnapshots) > 0 && len(list) == 2 {
+		require.NotEqual(t, originalID, list[1].ID)
+		require.Greater(t, list[1].RunID, list[0].RunID)
+		require.Nil(t, list[1].ClosedAt)
+		var live protocol.PersistedSessionDetail
+		readRestartRoute(t, b, dir, sessionPath(list[1].ID), &live)
+		require.Len(t, live.Snapshots, 1)
+		require.Equal(t, graph.WorkingSnapshots[0].DOT, live.Snapshots[0].Source)
+	}
+	if disposition == "committed" || len(graph.WorkingSnapshots) == 0 {
+		require.Equal(t, uint64(1), graph.SessionListRevision)
+	}
 }

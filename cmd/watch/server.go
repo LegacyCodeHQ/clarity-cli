@@ -319,10 +319,10 @@ func (b *broker) lockActiveWorktreeUpdate(worktreeID string) (*worktreeState, in
 }
 
 func (b *broker) publish(worktreeID, dot string) {
-	b.publishWithCommitEvidence(worktreeID, dot, store.CommitEvidence{})
+	b.publishWithCommitEvidence(worktreeID, "", dot, store.CommitEvidence{})
 }
 
-func (b *broker) publishWithCommitEvidence(worktreeID, dot string, evidence store.CommitEvidence) {
+func (b *broker) publishWithCommitEvidence(worktreeID, path, dot string, evidence store.CommitEvidence) {
 	s, _ := b.lockActiveWorktreeUpdate(worktreeID)
 	if s == nil {
 		return
@@ -351,10 +351,33 @@ func (b *broker) publishWithCommitEvidence(worktreeID, dot string, evidence stor
 
 	b.broadcastLocked()
 	dbStore, format, runID := b.dbStore, b.format, b.runID
+	head := s.observedHEAD
 	b.mu.Unlock()
 
 	if dbStore == nil {
 		return
+	}
+	if path != "" && s.dbSessionID == 0 && !s.priorSessionsReconciled {
+		if evidence.BaseCommit != "" {
+			head = git.HEADState{Ref: evidence.Ref, Commit: evidence.BaseCommit}
+		}
+		recovered, err := recoverOfflineCommit(dbStore, worktreeID, path, runID, head)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "reconcile prior session for %s: %v\n", worktreeID, err)
+			return
+		}
+		if recovered {
+			defer b.invalidateSessionList()
+			// A verified commit ends the old session even if the new graph looks identical.
+			sessionID, err := store.OpenSession(dbStore, worktreeID, runID)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "open post-commit session for %s: %v\n", worktreeID, err)
+				return
+			}
+			s.dbSessionID = sessionID
+			s.dbSnapshotPos = 0
+			s.priorSessionsReconciled = true
+		}
 	}
 	persistSnapshot(dbStore, worktreeID, s, dot, format, sessionStart, timestamp, runID, evidence)
 }
@@ -578,7 +601,16 @@ func recoverOfflineCommit(db *sql.DB, worktreeID, path string, runID int64, head
 	if err != nil {
 		return false, err
 	}
-	if evidence.Fingerprint == "" || head.Ref == "" || head.Ref != evidence.Ref || head.Commit == evidence.BaseCommit {
+	if evidence.Fingerprint == "" {
+		return false, nil
+	}
+	if head.Commit == "" {
+		head, err = git.GetHEADState(path)
+		if err != nil {
+			return false, err
+		}
+	}
+	if head.Ref == "" || head.Ref != evidence.Ref || head.Commit == evidence.BaseCommit {
 		return false, nil
 	}
 	fingerprint, err := git.DirectCommitChangeFingerprint(path, evidence.BaseCommit, head.Commit)
