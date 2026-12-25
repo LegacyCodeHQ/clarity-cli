@@ -21,7 +21,7 @@ import {
   type ViewerState,
   type ViewModel,
 } from '../viewer/viewerState';
-import { parseSelectionFromSearch, buildSearchFromState, type URLSelection } from '../viewer/urlSelection';
+import { parseSelectionFromSearch, buildSearchFromState, restoreBookmarkedGraph, type URLSelection } from '../viewer/urlSelection';
 import {
   normalizePersistedSessionDetail,
   normalizePersistedSessionList,
@@ -46,12 +46,8 @@ async function fetchPersistedSessionDetail(id: number) {
 }
 
 function createGraphStore() {
-  // Read once at startup: the selection a refresh (or a shared/bookmarked
-  // link) should restore. It can't be validated against real data yet —
-  // worktrees/collections don't exist until the first SSE payload arrives —
-  // so it's applied on that first mergePayload call, not baked into
-  // initialState, and normalizeState's usual clamping falls back to Live if
-  // it turns out to reference a session/snapshot that no longer exists.
+  // Restore the URL selection against the first stream payload, once the
+  // broker ID and the available worktree snapshots are known.
   let pendingSelection: URLSelection | null =
     typeof window !== 'undefined' ? parseSelectionFromSearch(window.location.search) : null;
   if (pendingSelection && Object.keys(pendingSelection).length === 0) {
@@ -127,20 +123,16 @@ function createGraphStore() {
         if (!pendingSelection) {
           return mergePayload(state, payload);
         }
-        const seeded = mergePayload(
+        const projected = mergePayload(
           {
             ...state,
             selectedWorktreeID: pendingSelection.worktree ?? state.selectedWorktreeID,
-            selectedCollectionID: pendingSelection.collectionID ?? null,
-            selectedCollectionSnapshotIndex: pendingSelection.snapshotIndex ?? 0,
-            liveSnapshotIndex: pendingSelection.collectionID === undefined
-              ? pendingSelection.snapshotIndex ?? null
-              : null,
           },
           payload,
         );
+        const restored = restoreBookmarkedGraph(projected, pendingSelection.bookmark);
         pendingSelection = null;
-        return seeded;
+        return restored;
       });
       if (refreshSessions) {
         void refreshPersistedSessions();

@@ -1,98 +1,85 @@
 import { describe, it, expect } from 'vitest';
 import { parseSelectionFromSearch, buildSearchFromState } from './urlSelection';
+import { normalizeState } from './viewerState';
+
+const timestamp = '2026-02-12T10:00:00Z';
+const snapshot = (id: number) => ({ id, worktreeId: 'main', timestamp, dot: 'digraph {}' });
 
 describe('parseSelectionFromSearch', () => {
   it('returns an empty selection for no query string', () => {
     expect(parseSelectionFromSearch('')).toEqual({});
   });
 
-  it('parses worktree, session, and snapshot together', () => {
-    expect(parseSelectionFromSearch('?worktree=wt-abc&session=3&snapshot=2')).toEqual({
+  it('parses a worktree and a stream-scoped snapshot', () => {
+    expect(parseSelectionFromSearch('?worktree=wt-abc&stream=run-1&snapshotId=42')).toEqual({
       worktree: 'wt-abc',
-      collectionID: 3,
-      snapshotIndex: 2,
+      bookmark: { streamId: 'run-1', snapshotID: 42 },
     });
   });
 
-  it('parses a live scrub position with no session', () => {
-    expect(parseSelectionFromSearch('?snapshot=1')).toEqual({ snapshotIndex: 1 });
+  it('preserves the worktree in a legacy link whose graph cannot be identified', () => {
+    expect(parseSelectionFromSearch('?worktree=wt-abc&session=3&snapshot=2')).toEqual({ worktree: 'wt-abc' });
   });
 
-  it('ignores a non-numeric session id', () => {
-    expect(parseSelectionFromSearch('?session=abc')).toEqual({});
-  });
-
-  it('ignores a non-numeric snapshot index', () => {
-    expect(parseSelectionFromSearch('?snapshot=abc')).toEqual({});
-  });
-
-  it('ignores a negative snapshot index', () => {
-    expect(parseSelectionFromSearch('?snapshot=-1')).toEqual({});
-  });
-
-  it('ignores an empty worktree param', () => {
-    expect(parseSelectionFromSearch('?worktree=')).toEqual({});
+  it.each([
+    '?worktree=',
+    '?snapshot=1',
+    '?snapshotId=42',
+    '?stream=run-1',
+    '?stream=run-1&snapshotId=abc',
+    '?stream=run-1&snapshotId=-1',
+    '?stream=run-1&snapshotId=1.5',
+    '?stream=run-1&snapshotId=9007199254740993',
+  ])('ignores an incomplete or invalid selection in %s', (search) => {
+    expect(parseSelectionFromSearch(search)).toEqual({});
   });
 });
 
 describe('buildSearchFromState', () => {
-  it('produces an empty string for the default live-at-latest state', () => {
-    expect(buildSearchFromState({
-      selectedWorktreeID: 'main',
-      selectedCollectionID: null,
-      selectedCollectionSnapshotIndex: 0,
-      liveSnapshotIndex: null,
-    })).toBe('');
+  it('produces an empty string while following the latest graph', () => {
+    expect(buildSearchFromState(normalizeState({
+      streamId: 'run-1',
+      workingSnapshots: [snapshot(1), snapshot(2)],
+    }))).toBe('');
   });
 
-  it('encodes a live scrub position', () => {
-    expect(buildSearchFromState({
-      selectedWorktreeID: 'main',
-      selectedCollectionID: null,
-      selectedCollectionSnapshotIndex: 0,
+  it('encodes a working pin by snapshot ID', () => {
+    const state = normalizeState({
+      streamId: 'run-1',
+      workingSnapshots: [snapshot(41), snapshot(42), snapshot(43)],
       liveSnapshotIndex: 1,
-    })).toBe('?snapshot=1');
-  });
-
-  it('encodes an archived session and its snapshot index', () => {
-    expect(buildSearchFromState({
-      selectedWorktreeID: 'main',
-      selectedCollectionID: 3,
-      selectedCollectionSnapshotIndex: 2,
-      liveSnapshotIndex: null,
-    })).toBe('?session=3&snapshot=2');
-  });
-
-  it('encodes a non-default worktree', () => {
-    expect(buildSearchFromState({
-      selectedWorktreeID: 'wt-abc',
-      selectedCollectionID: null,
-      selectedCollectionSnapshotIndex: 0,
-      liveSnapshotIndex: null,
-    })).toBe('?worktree=wt-abc');
-  });
-
-  it('combines worktree and session selection', () => {
-    expect(buildSearchFromState({
-      selectedWorktreeID: 'wt-abc',
-      selectedCollectionID: 3,
-      selectedCollectionSnapshotIndex: 0,
-      liveSnapshotIndex: null,
-    })).toBe('?worktree=wt-abc&session=3&snapshot=0');
-  });
-
-  it('round-trips through parseSelectionFromSearch', () => {
-    const state = {
-      selectedWorktreeID: 'wt-xyz',
-      selectedCollectionID: 7,
-      selectedCollectionSnapshotIndex: 4,
-      liveSnapshotIndex: null,
-    };
-    const search = buildSearchFromState(state);
-    expect(parseSelectionFromSearch(search)).toEqual({
-      worktree: 'wt-xyz',
-      collectionID: 7,
-      snapshotIndex: 4,
     });
+    expect(buildSearchFromState(state)).toBe('?stream=run-1&snapshotId=42');
+  });
+
+  it('encodes an archive snapshot without using its collection number or index', () => {
+    const state = normalizeState({
+      streamId: 'run-1',
+      selectedWorktreeID: 'wt-abc',
+      pastCollections: [{
+        id: 7,
+        worktreeId: 'wt-abc',
+        timestamp,
+        snapshots: [snapshot(41), snapshot(42)],
+        commitHistory: [],
+      }],
+      selectedCollectionID: 7,
+      selectedCollectionSnapshotIndex: 1,
+    });
+    const search = buildSearchFromState(state);
+    expect(search).toBe('?worktree=wt-abc&stream=run-1&snapshotId=42');
+    expect(parseSelectionFromSearch(search)).toEqual({
+      worktree: 'wt-abc',
+      bookmark: { streamId: 'run-1', snapshotID: 42 },
+    });
+  });
+
+  it('encodes only the worktree when a legacy stream has no run ID', () => {
+    const state = normalizeState({
+      selectedWorktreeID: 'wt-abc',
+      workingSnapshots: [snapshot(1), snapshot(2)],
+      liveSnapshotIndex: 0,
+    });
+    expect(buildSearchFromState(state)).toBe('?worktree=wt-abc');
   });
 });

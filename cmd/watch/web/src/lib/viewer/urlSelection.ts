@@ -1,20 +1,13 @@
 /**
- * Persists the viewer's current selection (worktree tab, archived session,
- * scrub position) to and from the page's URL query string, so a browser
- * refresh restores the view instead of always landing back on Live.
- *
- * Pure string in/out — no `window`/`history` access here — so this stays
- * testable under vitest's default node environment. The browser wiring
- * (reading `location.search`, calling `history.replaceState`) lives in
- * graphStore.ts.
+ * Stores a worktree and the identity of a selected graph in the page URL.
+ * The browser wiring lives in graphStore.ts.
  */
 
-import { DEFAULT_WORKTREE_ID, type ViewerState } from './viewerState';
+import { DEFAULT_WORKTREE_ID, getSelectedCollection, normalizeState, type ViewerState } from './viewerState';
 
 export interface URLSelection {
   worktree?: string;
-  collectionID?: number;
-  snapshotIndex?: number;
+  bookmark?: { streamId: string; snapshotID: number };
 }
 
 export function parseSelectionFromSearch(search: string): URLSelection {
@@ -26,41 +19,53 @@ export function parseSelectionFromSearch(search: string): URLSelection {
     result.worktree = worktree;
   }
 
-  const sessionRaw = params.get('session');
-  if (sessionRaw !== null) {
-    const id = Number(sessionRaw);
-    if (Number.isFinite(id)) {
-      result.collectionID = id;
-    }
-  }
-
-  const snapshotRaw = params.get('snapshot');
-  if (snapshotRaw !== null) {
-    const idx = Number(snapshotRaw);
-    if (Number.isFinite(idx) && idx >= 0) {
-      result.snapshotIndex = idx;
-    }
+  // Older links only identify a slider index or a broker-local collection.
+  // They cannot establish the identity of a graph after the timeline changes.
+  const streamId = params.get('stream');
+  const snapshotID = Number(params.get('snapshotId'));
+  if (streamId && Number.isSafeInteger(snapshotID) && snapshotID > 0) {
+    result.bookmark = { streamId, snapshotID };
   }
 
   return result;
 }
 
-export function buildSearchFromState(
-  state: Pick<ViewerState, 'selectedWorktreeID' | 'selectedCollectionID' | 'selectedCollectionSnapshotIndex' | 'liveSnapshotIndex'>,
-): string {
+export function buildSearchFromState(state: ViewerState): string {
   const params = new URLSearchParams();
 
   if (state.selectedWorktreeID && state.selectedWorktreeID !== DEFAULT_WORKTREE_ID) {
     params.set('worktree', state.selectedWorktreeID);
   }
 
-  if (state.selectedCollectionID !== null) {
-    params.set('session', String(state.selectedCollectionID));
-    params.set('snapshot', String(state.selectedCollectionSnapshotIndex));
-  } else if (state.liveSnapshotIndex !== null) {
-    params.set('snapshot', String(state.liveSnapshotIndex));
+  const collection = getSelectedCollection(state);
+  const snapshots = collection?.snapshots ?? state.workingSnapshots;
+  const index = collection ? state.selectedCollectionSnapshotIndex : state.liveSnapshotIndex;
+  const snapshot = index === null ? undefined : snapshots[index];
+  if (state.streamId && snapshot) {
+    params.set('stream', state.streamId);
+    params.set('snapshotId', String(snapshot.id));
   }
 
   const serialized = params.toString();
   return serialized ? `?${serialized}` : '';
+}
+
+export function restoreBookmarkedGraph(state: ViewerState, bookmark: URLSelection['bookmark']): ViewerState {
+  if (!bookmark || bookmark.streamId !== state.streamId) {
+    return state;
+  }
+
+  const workingIndex = state.workingSnapshots.findIndex(snapshot => snapshot.id === bookmark.snapshotID);
+  if (workingIndex !== -1) {
+    return normalizeState({ ...state, liveSnapshotIndex: workingIndex });
+  }
+
+  // The broker retains snapshot IDs when a commit moves them into a collection.
+  for (const collection of state.pastCollections) {
+    const index = collection.snapshots.findIndex(snapshot => snapshot.id === bookmark.snapshotID);
+    if (index !== -1) {
+      return normalizeState({ ...state, selectedCollectionID: collection.id, selectedCollectionSnapshotIndex: index });
+    }
+  }
+  return state;
 }
