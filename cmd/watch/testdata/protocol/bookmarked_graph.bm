@@ -1,0 +1,60 @@
+type RunID: int
+op RunID: ==
+type CollectionID: int
+op CollectionID: ==
+type SnapshotID: int
+op SnapshotID: ==
+type Graph: int
+op Graph: ==
+
+type Bookmark: (run: RunID, snapshot: SnapshotID)
+type Snapshot: (collection: CollectionID, id: SnapshotID, graph: Graph)
+type Snapshots: list<Snapshot>
+
+let working: CollectionID = 0
+let empty: Graph = 0
+
+entry fn restore(bookmark: Bookmark, run: RunID, incoming: Snapshots): Graph {
+  let target: Graph = for snapshot in incoming with found = empty {
+    if bookmark.run == run and bookmark.snapshot == snapshot.id {
+      snapshot.graph
+    } else {
+      found
+    }
+  }
+  return if target == empty {
+    for snapshot in incoming with latest = empty {
+      if snapshot.collection == working {
+        snapshot.graph
+      } else {
+        latest
+      }
+    }
+  } else {
+    target
+  }
+}
+
+test reloadRetainedWorkingSnapshot {
+  restore((run = 1, snapshot = 2), 1, [(collection = 0, id = 2, graph = 102), (collection = 0, id = 3, graph = 103), (collection = 0, id = 4, graph = 104)])
+}
+
+test reloadExpiredWorkingSnapshot {
+  restore((run = 1, snapshot = 1), 1, [(collection = 0, id = 2, graph = 102), (collection = 0, id = 3, graph = 103), (collection = 0, id = 4, graph = 104)])
+}
+
+test reloadRetainedArchive {
+  restore((run = 1, snapshot = 2), 1, [(collection = 1, id = 1, graph = 101), (collection = 1, id = 2, graph = 102), (collection = 0, id = 3, graph = 103)])
+}
+
+test reloadWorkingSnapshotMovedToArchive {
+  restore((run = 1, snapshot = 2), 1, [(collection = 1, id = 1, graph = 101), (collection = 1, id = 2, graph = 102), (collection = 0, id = 4, graph = 104)])
+}
+
+test reloadReusedArchiveID {
+  restore((run = 1, snapshot = 2), 2, [(collection = 1, id = 1, graph = 201), (collection = 1, id = 2, graph = 202), (collection = 0, id = 3, graph = 203)])
+}
+
+test reloadReusedWorkingSnapshotID {
+  restore((run = 1, snapshot = 2), 2, [(collection = 0, id = 1, graph = 201), (collection = 0, id = 2, graph = 202), (collection = 0, id = 3, graph = 203)])
+}

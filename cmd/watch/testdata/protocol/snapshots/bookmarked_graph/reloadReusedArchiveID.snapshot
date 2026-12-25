@@ -1,0 +1,3 @@
+test reloadReusedArchiveID
+  restore((run = 1, snapshot = 2), 2, [(collection = 1, id = 1, graph = 201), (collection = 1, id = 2, graph = 202), (collection = 0, id = 3, graph = 203)])
+  returns 203

@@ -1,0 +1,3 @@
+test reloadRetainedWorkingSnapshot
+  restore((run = 1, snapshot = 2), 1, [(collection = 0, id = 2, graph = 102), (collection = 0, id = 3, graph = 103), (collection = 0, id = 4, graph = 104)])
+  returns 102
