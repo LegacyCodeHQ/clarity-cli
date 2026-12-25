@@ -1,0 +1,3 @@
+test removesLinkedWorktreeWithoutRestart
+  observe([recordA, recordB, removeWorktree])
+  returns (entries = 1, timeline = [a, b])

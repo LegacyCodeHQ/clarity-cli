@@ -1,7 +1,7 @@
 type Count: int
 type Graph: a | b | c
 type Timeline: list<Graph>
-type Operation: recordA | recordB | recordC | restart | commit
+type Operation: recordA | recordB | recordC | restart | commit | removeWorktree
 type Trace: list<Operation>
 type State: (saved: Timeline, archive: Timeline, entries: Count)
 type View: (entries: Count, timeline: Timeline)
@@ -16,6 +16,7 @@ entry fn observe(trace: Trace): View {
       recordC => (state with saved = [a, b, c])
       restart => state
       commit => (state with archive = state.saved, entries = 1)
+      removeWorktree => (state with archive = state.saved, entries = 1)
     }
   }
   return (entries = history.entries, timeline = history.archive)
@@ -35,4 +36,16 @@ test commitsAfterEditingResumedSession {
 
 test commitsAfterResumingTwice {
   observe([recordA, recordB, restart, recordC, restart, commit])
+}
+
+test removesLinkedWorktreeWithoutRestart {
+  observe([recordA, recordB, removeWorktree])
+}
+
+test removesLinkedWorktreeAfterResume {
+  observe([recordA, recordB, restart, removeWorktree])
+}
+
+test removesLinkedWorktreeAfterEditingResumedSession {
+  observe([recordA, recordB, restart, recordC, removeWorktree])
 }

@@ -1,0 +1,3 @@
+test removesLinkedWorktreeAfterEditingResumedSession
+  observe([recordA, recordB, restart, recordC, removeWorktree])
+  returns (entries = 1, timeline = [a, b, c])
