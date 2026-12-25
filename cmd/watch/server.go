@@ -45,12 +45,24 @@ type worktreeState struct {
 	// are protected by update. The first snapshot opens or resumes a session.
 	dbSessionID   int64
 	dbSnapshotPos int
+	// pendingSnapshots retains live graphs in publication order until SQLite saves them.
+	// It is protected by update.
+	pendingSnapshots []snapshotWrite
 	// resumeNextPosition is the next stored position at resume, or zero for
 	// a session created by this broker. It is protected by update.
 	resumeNextPosition int
 	// priorSessionsReconciled is set after deciding whether to resume or close
 	// sessions carried over from an earlier run. It is protected by update.
 	priorSessionsReconciled bool
+}
+
+type snapshotWrite struct {
+	graph     protocol.GraphSnapshot
+	path      string
+	format    string
+	head      git.HEADState
+	evidence  store.CommitEvidence
+	openFresh bool
 }
 
 func (s *worktreeState) finishUpdate() {
@@ -328,106 +340,105 @@ func (b *broker) publishWithCommitEvidence(worktreeID, path, dot string, evidenc
 		return
 	}
 	defer s.finishUpdate()
-	if len(s.history) > 0 && s.history[len(s.history)-1].DOT == dot {
-		b.mu.Unlock()
-		return
-	}
-
-	b.nextID++
-	sessionStart := !s.sessionStarted
-	s.sessionStarted = true
-	timestamp := time.Now().UTC()
-	s.history = append(s.history, protocol.GraphSnapshot{
-		ID:           b.nextID,
-		WorktreeID:   worktreeID,
-		Timestamp:    timestamp,
-		DOT:          dot,
-		SessionStart: sessionStart,
-	})
-	if len(s.history) > maxSnapshots {
-		s.history = s.history[len(s.history)-maxSnapshots:]
-	}
-	s.hasState = true
-
-	b.broadcastLocked()
-	dbStore, format, runID := b.dbStore, b.format, b.runID
-	head := s.observedHEAD
-	b.mu.Unlock()
-
-	if dbStore == nil {
-		return
-	}
-	if path != "" && s.dbSessionID == 0 && !s.priorSessionsReconciled {
-		if evidence.BaseCommit != "" {
-			head = git.HEADState{Ref: evidence.Ref, Commit: evidence.BaseCommit}
+	dbStore, runID := b.dbStore, b.runID
+	if len(s.history) == 0 || s.history[len(s.history)-1].DOT != dot {
+		b.nextID++
+		graph := protocol.GraphSnapshot{
+			ID:           b.nextID,
+			WorktreeID:   worktreeID,
+			Timestamp:    time.Now().UTC(),
+			DOT:          dot,
+			SessionStart: !s.sessionStarted,
 		}
-		recovered, err := recoverOfflineCommit(dbStore, worktreeID, path, runID, head)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "reconcile prior session for %s: %v\n", worktreeID, err)
-			return
+		s.sessionStarted = true
+		s.history = append(s.history, graph)
+		if len(s.history) > maxSnapshots {
+			s.history = s.history[len(s.history)-maxSnapshots:]
 		}
-		if recovered {
-			defer b.invalidateSessionList()
-			// A verified commit ends the old session even if the new graph looks identical.
-			sessionID, err := store.OpenSession(dbStore, worktreeID, runID)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "open post-commit session for %s: %v\n", worktreeID, err)
-				return
+		s.hasState = true
+		if dbStore != nil {
+			head := s.observedHEAD
+			if evidence.BaseCommit != "" {
+				head = git.HEADState{Ref: evidence.Ref, Commit: evidence.BaseCommit}
 			}
-			s.dbSessionID = sessionID
-			s.dbSnapshotPos = 0
-			s.priorSessionsReconciled = true
+			s.pendingSnapshots = append(s.pendingSnapshots, snapshotWrite{
+				graph: graph, path: path, format: b.format, head: head, evidence: evidence,
+			})
 		}
+		b.broadcastLocked()
 	}
-	if persistSnapshot(dbStore, worktreeID, s, dot, format, sessionStart, timestamp, runID, evidence) {
-		b.invalidateSessionList()
-	}
+	b.mu.Unlock()
+	b.flushSnapshotWrites(dbStore, s, runID)
 }
 
-// persistSnapshot writes a snapshot with the update slot held, opening or resuming
-// a session as needed. It reports whether an old session was closed as stale.
-func persistSnapshot(
-	dbStore *sql.DB, worktreeID string, s *worktreeState,
-	dot, format string, sessionStart bool, timestamp time.Time, runID int64, evidence store.CommitEvidence,
-) bool {
-	closedStale := false
+// flushSnapshotWrites retries only persistence. The update slot is held and b.mu
+// is released so subscribers can continue reading while SQLite is busy.
+func (b *broker) flushSnapshotWrites(dbStore *sql.DB, s *worktreeState, runID int64) {
+	for len(s.pendingSnapshots) > 0 {
+		if !b.persistSnapshot(dbStore, s, runID, &s.pendingSnapshots[0]) {
+			return
+		}
+		s.pendingSnapshots[0] = snapshotWrite{}
+		s.pendingSnapshots = s.pendingSnapshots[1:]
+	}
+	s.pendingSnapshots = nil
+}
+
+// persistSnapshot reports whether the pending snapshot is already durable or
+// was written successfully. Its position is consumed only by a successful write.
+func (b *broker) persistSnapshot(dbStore *sql.DB, s *worktreeState, runID int64, write *snapshotWrite) bool {
+	graph := write.graph
 	if s.dbSessionID == 0 {
-		// OpenOrResumeSession is restart hydration: if a prior process run
-		// left a session open (crash, kill, machine restart), it's a resume
-		// candidate. When dot matches that session's last recorded
-		// snapshot exactly, the gap was invisible to what we track, so the
-		// session is resumed rather than starting a fresh one.
-		opened, err := store.OpenOrResumeSession(dbStore, worktreeID, dot, runID)
-		closedStale = opened.ClosedStale
+		if !write.openFresh && write.path != "" && !s.priorSessionsReconciled {
+			recovered, err := recoverOfflineCommit(dbStore, graph.WorktreeID, write.path, runID, write.head)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "reconcile prior session for %s: %v\n", graph.WorktreeID, err)
+				return false
+			}
+			if recovered {
+				defer b.invalidateSessionList()
+				// A verified commit separates sessions even when their graphs match.
+				write.openFresh = true
+			}
+		}
+		var opened store.SessionOpenResult
+		var err error
+		if write.openFresh {
+			opened.SessionID, err = store.OpenSession(dbStore, graph.WorktreeID, runID)
+		} else {
+			opened, err = store.OpenOrResumeSession(dbStore, graph.WorktreeID, graph.DOT, runID)
+			if opened.ClosedStale {
+				defer b.invalidateSessionList()
+				write.openFresh = true
+			}
+		}
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "open persisted session for %s: %v\n", worktreeID, err)
-			return closedStale
+			fmt.Fprintf(os.Stderr, "open persisted session for %s: %v\n", graph.WorktreeID, err)
+			return false
 		}
 		s.dbSessionID = opened.SessionID
 		s.dbSnapshotPos = opened.NextPosition
 		s.priorSessionsReconciled = true
 		if opened.Resumed {
-			// dot is already the resumed session's last recorded snapshot —
-			// nothing new to write for this particular publish.
 			s.resumeNextPosition = opened.NextPosition
-			return false
+			return true
 		}
 	}
 
-	position := s.dbSnapshotPos
-	s.dbSnapshotPos++
-
+	format := write.format
 	if format == "" {
 		format = "dot"
 	}
 	kind := "incremental"
-	if sessionStart {
+	if graph.SessionStart {
 		kind = "baseline"
 	}
-	if err := store.AppendSnapshotWithEvidence(dbStore, s.dbSessionID, position, dot, format, kind, timestamp, evidence); err != nil {
-		fmt.Fprintf(os.Stderr, "persist snapshot for %s: %v\n", worktreeID, err)
+	if err := store.AppendSnapshotWithEvidence(dbStore, s.dbSessionID, s.dbSnapshotPos, graph.DOT, format, kind, graph.Timestamp, write.evidence); err != nil {
+		fmt.Fprintf(os.Stderr, "persist snapshot for %s: %v\n", graph.WorktreeID, err)
+		return false
 	}
-	return closedStale
+	s.dbSnapshotPos++
+	return true
 }
 
 func (b *broker) archiveWorkingSet(worktreeID string) {
@@ -475,21 +486,26 @@ func (b *broker) archiveWorkingSetWithCommitHistory(worktreeID string, commitHis
 // its update slot and b.mu held, or nil with neither held.
 func (b *broker) lockWorktreeArchive(worktreeID string) (*worktreeState, int, []store.SnapshotRecord) {
 	s, idx := b.lockActiveWorktreeUpdate(worktreeID)
-	if s == nil || s.resumeNextPosition == 0 {
-		return s, idx, nil
-	}
-	// Include earlier runs and snapshots that rolled out of the live timeline.
-	// The in-memory suffix retains its IDs for existing bookmarks.
-	before := max(s.resumeNextPosition-1, s.dbSnapshotPos-len(s.history))
-	if before <= 0 {
+	if s == nil || (len(s.pendingSnapshots) == 0 && s.resumeNextPosition == 0) {
 		return s, idx, nil
 	}
 
-	dbStore := b.dbStore
+	dbStore, runID := b.dbStore, b.runID
+	workingCount := len(s.history)
 	b.mu.Unlock()
-	prefix, err := store.ListSessionSnapshotsBefore(dbStore, s.dbSessionID, before)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "read resumed watch history for %s: %v\n", worktreeID, err)
+	b.flushSnapshotWrites(dbStore, s, runID)
+	var prefix []store.SnapshotRecord
+	if s.resumeNextPosition > 0 {
+		// Include earlier runs and snapshots that rolled out of the live timeline.
+		// The in-memory suffix retains its IDs for existing bookmarks.
+		before := max(s.resumeNextPosition-1, s.dbSnapshotPos-workingCount)
+		if before > 0 {
+			var err error
+			prefix, err = store.ListSessionSnapshotsBefore(dbStore, s.dbSessionID, before)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "read resumed watch history for %s: %v\n", worktreeID, err)
+			}
+		}
 	}
 
 	b.mu.Lock()
@@ -532,6 +548,7 @@ func (b *broker) archiveWorkingSetLocked(worktreeID string, s *worktreeState, co
 	}
 
 	s.history = nil
+	s.pendingSnapshots = nil
 	s.dbSessionID = 0
 	s.dbSnapshotPos = 0
 	s.resumeNextPosition = 0
@@ -550,18 +567,20 @@ func (b *broker) clearWorkingSet(worktreeID string) {
 		return
 	}
 
-	dbSessionID := s.dbSessionID
 	hadHistory := len(s.history) > 0
 
 	s.history = nil
+	s.hasState = true
+	b.broadcastLocked()
+	dbStore, runID := b.dbStore, b.runID
+	b.mu.Unlock()
+
+	b.flushSnapshotWrites(dbStore, s, runID)
+	dbSessionID := s.dbSessionID
+	s.pendingSnapshots = nil
 	s.dbSessionID = 0
 	s.dbSnapshotPos = 0
 	s.resumeNextPosition = 0
-	s.hasState = true
-	b.broadcastLocked()
-	dbStore := b.dbStore
-	b.mu.Unlock()
-
 	if hadHistory && dbStore != nil && dbSessionID != 0 {
 		if err := store.CloseSessionDiscarded(dbStore, dbSessionID); err != nil {
 			fmt.Fprintf(os.Stderr, "persist session close (discarded) for %s: %v\n", worktreeID, err)
