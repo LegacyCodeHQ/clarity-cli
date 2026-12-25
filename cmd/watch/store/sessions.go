@@ -149,49 +149,41 @@ func closeSessionWithoutCommit(db *sql.DB, sessionID int64, reason string) error
 	return nil
 }
 
-// OpenOrResumeSession is the entry point for the first snapshot of a
-// worktree's lifetime in this process — the restart-hydration decision.
-// runID is this process's watch_runs row, used only if a fresh session
-// ends up being opened (see OpenSession) — a resumed session keeps the
-// run_id of the run that originally opened it, not runID.
-//
-// If no session was left open for worktreeID, this is exactly OpenSession:
-// a fresh session opens, matched is false, nextPosition is 0.
-//
-// If a session WAS left open (a prior process run never got to close it —
-// crash, kill, machine restart), it's a resume candidate. currentSource is
-// the freshly rebuilt graph for this worktree, always available for free
-// since attaching to a worktree already rebuilds it to seed the tab. If it
-// matches that session's last recorded snapshot exactly, the gap was
-// invisible to what we actually track, so the session is resumed: matched
-// is true, telling the caller currentSource is already recorded and must
-// not be written again, and nextPosition is where the next *new* snapshot
-// should go. If it doesn't match, the orphaned session is closed via
-// CloseSessionStale (never resumed, never silently left open) and a fresh
-// session opens normally.
-func OpenOrResumeSession(db *sql.DB, worktreeID, currentSource string, runID int64) (sessionID int64, nextPosition int, matched bool, err error) {
+// SessionOpenResult records the active session and any stale closure. The
+// closure can succeed even when opening a replacement session fails.
+type SessionOpenResult struct {
+	SessionID    int64
+	NextPosition int
+	Resumed      bool
+	ClosedStale  bool
+}
+
+// OpenOrResumeSession initializes persistence for the first snapshot in a
+// worktree. The latest open session keeps its original run and continues at
+// NextPosition if its last snapshot matches. A mismatched session is closed
+// as stale before a fresh session is opened under runID.
+func OpenOrResumeSession(db *sql.DB, worktreeID, currentSource string, runID int64) (SessionOpenResult, error) {
+	var result SessionOpenResult
 	openID, found, err := latestOpenSession(db, worktreeID)
 	if err != nil {
-		return 0, 0, false, err
+		return result, err
 	}
 	if found {
 		lastSource, lastPosition, hasSnapshot, err := lastSnapshot(db, openID)
 		if err != nil {
-			return 0, 0, false, err
+			return result, err
 		}
 		if hasSnapshot && lastSource == currentSource {
-			return openID, lastPosition + 1, true, nil
+			return SessionOpenResult{SessionID: openID, NextPosition: lastPosition + 1, Resumed: true}, nil
 		}
 		if err := CloseSessionStale(db, openID); err != nil {
-			return 0, 0, false, fmt.Errorf("close stale session for worktree %s: %w", worktreeID, err)
+			return result, fmt.Errorf("close stale session for worktree %s: %w", worktreeID, err)
 		}
+		result.ClosedStale = true
 	}
 
-	newID, err := OpenSession(db, worktreeID, runID)
-	if err != nil {
-		return 0, 0, false, err
-	}
-	return newID, 0, false, nil
+	result.SessionID, err = OpenSession(db, worktreeID, runID)
+	return result, err
 }
 
 // latestOpenSession returns the highest-numbered still-open session

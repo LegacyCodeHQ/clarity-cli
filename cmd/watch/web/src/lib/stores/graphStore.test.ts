@@ -9,6 +9,11 @@ const model = import.meta.glob<string>('../../../../testdata/protocol/snapshots/
   query: '?raw',
   import: 'default',
 });
+const staleHistoryModel = import.meta.glob<string>('../../../../testdata/protocol/snapshots/stale_history_refresh/*.snapshot', {
+  eager: true,
+  query: '?raw',
+  import: 'default',
+});
 const timestamp = '2026-02-12T10:00:00Z';
 const openSession = { id: 1, worktreeId: 'main', runId: 1, number: 1, createdAt: timestamp };
 const savedSession = { ...openSession, closedAt: timestamp, closedReason: 'committed', commitCount: 1 };
@@ -104,6 +109,51 @@ it('refreshes saved history when a clean startup recovers an open session', asyn
   await vi.waitFor(() => expectHistory('archiveRemainsSelectableAfterRestart'));
   graphStore.mergePayload(graphEvent('after', false, 1));
   expect(fetch.mock.calls).toEqual([['/sessions'], ['/sessions']]);
+});
+
+it.each([
+  { name: 'fetchBeforeStaleClosureThenRefresh', early: true },
+  { name: 'fetchAfterStaleClosure', early: false },
+])('keeps the new graph live and the prior session selectable for $name', async ({ name, early }) => {
+  const stale = { ...openSession, closedAt: timestamp, closedReason: 'stale' };
+  const liveGraph = 'digraph { current; }';
+  const liveEvent = (revision: number) => normalizeGraphStreamPayload({
+    streamId: 'restarted',
+    sessionListRevision: revision,
+    worktrees: [{ id: 'main', kind: 'main', active: true }],
+    workingSnapshots: [{ ...snapshot, dot: liveGraph }],
+  });
+  const fetch = vi.fn();
+  if (early) {
+    fetch.mockResolvedValueOnce(Response.json([openSession]));
+  }
+  fetch.mockResolvedValueOnce(Response.json([stale]))
+    .mockResolvedValueOnce(Response.json({
+      ...stale,
+      snapshots: [{ position: 0, source: savedGraph, format: 'dot', createdAt: timestamp }],
+    }));
+  vi.stubGlobal('fetch', fetch);
+
+  if (early) {
+    graphStore.mergePayload(liveEvent(0));
+    await vi.waitFor(() => expect(get(graphStore).persistedSessions).toHaveLength(1));
+    expectHistory('openSessionIsHidden');
+  }
+  graphStore.mergePayload(liveEvent(1));
+  const path = `../../../../testdata/protocol/snapshots/stale_history_refresh/${name}.snapshot`;
+  const expected = /^  returns (.+)$/m.exec(staleHistoryModel[path] ?? '')?.[1];
+  await vi.waitFor(() => {
+    const view = get(viewModel);
+    const entries = view.sourceOptions.filter(option => option.value.startsWith('session:'));
+    const live = view.sourceValue === 'live' && view.renderDot === liveGraph ? 'current' : 'waiting';
+    expect(`(entries = ${entries.length}, live = ${live})`).toBe(expected);
+  });
+  graphStore.mergePayload(liveEvent(1));
+  expect(fetch).toHaveBeenCalledTimes(early ? 2 : 1);
+  graphStore.onSourceChange('session:1');
+  await vi.waitFor(() => expect(get(viewModel).renderDot).toBe(savedGraph));
+  graphStore.onJumpToLatest();
+  expect(get(viewModel).renderDot).toBe(liveGraph);
 });
 
 it('opens saved graphs from a removed worktree after its tab is closed', async () => {

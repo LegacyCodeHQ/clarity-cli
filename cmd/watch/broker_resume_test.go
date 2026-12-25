@@ -27,6 +27,7 @@ func TestBroker_Restart_MatchingState_ResumesOrphanedSession(t *testing.T) {
 	b2, _ := attachBroker(t, db)
 	require.NotEqual(t, origRunID, b2.runID, "the resuming process must have opened its own, distinct run")
 	b2.publish("main", "digraph{a}")
+	assert.Zero(t, resumedArchivePayload(t, b2).SessionListRevision)
 
 	var sessionCount int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE worktree_id = 'main'`).Scan(&sessionCount))
@@ -55,6 +56,7 @@ func TestBroker_Restart_DivergedState_ClosesStaleAndStartsFresh(t *testing.T) {
 
 	b2, _ := attachBroker(t, db)
 	b2.publish("main", "digraph{a;b}") // something changed while the process was down
+	assert.Equal(t, uint64(1), resumedArchivePayload(t, b2).SessionListRevision)
 
 	var sessionCount int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE worktree_id = 'main'`).Scan(&sessionCount))
@@ -71,6 +73,27 @@ func TestBroker_Restart_DivergedState_ClosesStaleAndStartsFresh(t *testing.T) {
 	var newSessionNumber int
 	require.NoError(t, db.QueryRow(`SELECT number FROM sessions WHERE worktree_id = 'main' AND id != ?`, orphanSessionID).Scan(&newSessionNumber))
 	assert.Equal(t, 2, newSessionNumber)
+}
+
+func TestBroker_Restart_StaleClosureRefreshesHistoryIfReplacementInsertFails(t *testing.T) {
+	db := openPersistenceTestDB(t)
+	orphanID := crashMidSession(t, db, "digraph{a}")
+	b, projectID := attachBroker(t, db)
+	_, err := db.Exec(`CREATE TRIGGER reject_replacement BEFORE INSERT ON sessions
+		BEGIN SELECT RAISE(ABORT, 'test replacement failure'); END`)
+	require.NoError(t, err)
+
+	b.publish(mainWorktreeID, "digraph{b}")
+
+	payload := resumedArchivePayload(t, b)
+	require.Len(t, payload.WorkingSnapshots, 1)
+	require.Equal(t, "digraph{b}", payload.WorkingSnapshots[0].DOT)
+	require.Equal(t, uint64(1), payload.SessionListRevision)
+	sessions, err := store.ListSessions(db, projectID)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	require.Equal(t, orphanID, sessions[0].ID)
+	require.Equal(t, "stale", sessions[0].ClosedReason)
 }
 
 // crashMidSession simulates a process that published one snapshot and was

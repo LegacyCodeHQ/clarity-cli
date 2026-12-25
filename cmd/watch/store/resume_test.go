@@ -14,15 +14,16 @@ func TestOpenOrResumeSession_NoOpenSession_BehavesLikeOpenSession(t *testing.T) 
 	seedWorktree(t, db, "main")
 	runID := seedRun(t, db)
 
-	sessionID, nextPosition, matched, err := OpenOrResumeSession(db, "main", "digraph{a}", runID)
+	opened, err := OpenOrResumeSession(db, "main", "digraph{a}", runID)
 	require.NoError(t, err)
 
-	assert.False(t, matched)
-	assert.Zero(t, nextPosition)
+	assert.False(t, opened.Resumed)
+	assert.False(t, opened.ClosedStale)
+	assert.Zero(t, opened.NextPosition)
 
 	var number int
 	var closedAt sql.NullTime
-	require.NoError(t, db.QueryRow(`SELECT number, closed_at FROM sessions WHERE id = ?`, sessionID).Scan(&number, &closedAt))
+	require.NoError(t, db.QueryRow(`SELECT number, closed_at FROM sessions WHERE id = ?`, opened.SessionID).Scan(&number, &closedAt))
 	assert.Equal(t, 1, number)
 	assert.False(t, closedAt.Valid)
 }
@@ -39,12 +40,13 @@ func TestOpenOrResumeSession_OrphanWithMatchingSource_Resumes(t *testing.T) {
 	require.NoError(t, AppendSnapshot(db, orphanID, 0, "digraph{a}", "dot", "baseline", time.Now().UTC()))
 	require.NoError(t, AppendSnapshot(db, orphanID, 1, "digraph{a;b}", "dot", "incremental", time.Now().UTC()))
 
-	sessionID, nextPosition, matched, err := OpenOrResumeSession(db, "main", "digraph{a;b}", runID)
+	opened, err := OpenOrResumeSession(db, "main", "digraph{a;b}", runID)
 	require.NoError(t, err)
 
-	assert.True(t, matched, "identical rebuilt graph must resume the orphaned session")
-	assert.Equal(t, orphanID, sessionID)
-	assert.Equal(t, 2, nextPosition, "next position must continue after the orphan's last one, not restart at 0")
+	assert.True(t, opened.Resumed, "identical rebuilt graph must resume the orphaned session")
+	assert.False(t, opened.ClosedStale)
+	assert.Equal(t, orphanID, opened.SessionID)
+	assert.Equal(t, 2, opened.NextPosition, "next position must continue after the orphan's last one, not restart at 0")
 
 	var closedAt sql.NullTime
 	require.NoError(t, db.QueryRow(`SELECT closed_at FROM sessions WHERE id = ?`, orphanID).Scan(&closedAt))
@@ -64,12 +66,13 @@ func TestOpenOrResumeSession_OrphanWithDifferentSource_ClosesStaleAndOpensNew(t 
 	require.NoError(t, err)
 	require.NoError(t, AppendSnapshot(db, orphanID, 0, "digraph{a}", "dot", "baseline", time.Now().UTC()))
 
-	sessionID, nextPosition, matched, err := OpenOrResumeSession(db, "main", "digraph{a;b;c}", runID)
+	opened, err := OpenOrResumeSession(db, "main", "digraph{a;b;c}", runID)
 	require.NoError(t, err)
 
-	assert.False(t, matched)
-	assert.Zero(t, nextPosition)
-	assert.NotEqual(t, orphanID, sessionID, "a mismatched orphan must not be resumed")
+	assert.False(t, opened.Resumed)
+	assert.True(t, opened.ClosedStale)
+	assert.Zero(t, opened.NextPosition)
+	assert.NotEqual(t, orphanID, opened.SessionID, "a mismatched orphan must not be resumed")
 
 	var orphanClosedAt sql.NullTime
 	var orphanReason string
@@ -80,7 +83,7 @@ func TestOpenOrResumeSession_OrphanWithDifferentSource_ClosesStaleAndOpensNew(t 
 	assert.Equal(t, "stale", orphanReason)
 
 	var newNumber int
-	require.NoError(t, db.QueryRow(`SELECT number FROM sessions WHERE id = ?`, sessionID).Scan(&newNumber))
+	require.NoError(t, db.QueryRow(`SELECT number FROM sessions WHERE id = ?`, opened.SessionID).Scan(&newNumber))
 	assert.Equal(t, 2, newNumber, "the fresh session must still be numbered after the closed orphan")
 }
 
@@ -95,11 +98,12 @@ func TestOpenOrResumeSession_OrphanWithNoSnapshots_ClosesStaleAndOpensNew(t *tes
 	orphanID, err := OpenSession(db, "main", runID)
 	require.NoError(t, err)
 
-	sessionID, _, matched, err := OpenOrResumeSession(db, "main", "digraph{a}", runID)
+	opened, err := OpenOrResumeSession(db, "main", "digraph{a}", runID)
 	require.NoError(t, err)
 
-	assert.False(t, matched)
-	assert.NotEqual(t, orphanID, sessionID)
+	assert.False(t, opened.Resumed)
+	assert.True(t, opened.ClosedStale)
+	assert.NotEqual(t, orphanID, opened.SessionID)
 
 	var orphanReason string
 	require.NoError(t, db.QueryRow(`SELECT closed_reason FROM sessions WHERE id = ?`, orphanID).Scan(&orphanReason))
@@ -122,11 +126,11 @@ func TestOpenOrResumeSession_OnlyLatestOpenSessionIsCandidate(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, AppendSnapshot(db, latest, 0, "digraph{new}", "dot", "baseline", time.Now().UTC()))
 
-	sessionID, _, matched, err := OpenOrResumeSession(db, "main", "digraph{new}", runID)
+	opened, err := OpenOrResumeSession(db, "main", "digraph{new}", runID)
 	require.NoError(t, err)
 
-	assert.True(t, matched)
-	assert.Equal(t, latest, sessionID, "only the highest-numbered open session is a resume candidate")
+	assert.True(t, opened.Resumed)
+	assert.Equal(t, latest, opened.SessionID, "only the highest-numbered open session is a resume candidate")
 
 	// The older, un-considered orphan is left exactly as it was.
 	var olderClosedAt sql.NullTime

@@ -379,34 +379,38 @@ func (b *broker) publishWithCommitEvidence(worktreeID, path, dot string, evidenc
 			s.priorSessionsReconciled = true
 		}
 	}
-	persistSnapshot(dbStore, worktreeID, s, dot, format, sessionStart, timestamp, runID, evidence)
+	if persistSnapshot(dbStore, worktreeID, s, dot, format, sessionStart, timestamp, runID, evidence) {
+		b.invalidateSessionList()
+	}
 }
 
 // persistSnapshot writes a snapshot with the update slot held, opening or resuming
-// a session as needed. Failures are logged and leave live history available.
+// a session as needed. It reports whether an old session was closed as stale.
 func persistSnapshot(
 	dbStore *sql.DB, worktreeID string, s *worktreeState,
 	dot, format string, sessionStart bool, timestamp time.Time, runID int64, evidence store.CommitEvidence,
-) {
+) bool {
+	closedStale := false
 	if s.dbSessionID == 0 {
 		// OpenOrResumeSession is restart hydration: if a prior process run
 		// left a session open (crash, kill, machine restart), it's a resume
 		// candidate. When dot matches that session's last recorded
 		// snapshot exactly, the gap was invisible to what we track, so the
 		// session is resumed rather than starting a fresh one.
-		sessionID, nextPosition, matched, err := store.OpenOrResumeSession(dbStore, worktreeID, dot, runID)
+		opened, err := store.OpenOrResumeSession(dbStore, worktreeID, dot, runID)
+		closedStale = opened.ClosedStale
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "open persisted session for %s: %v\n", worktreeID, err)
-			return
+			return closedStale
 		}
-		s.dbSessionID = sessionID
-		s.dbSnapshotPos = nextPosition
+		s.dbSessionID = opened.SessionID
+		s.dbSnapshotPos = opened.NextPosition
 		s.priorSessionsReconciled = true
-		if matched {
+		if opened.Resumed {
 			// dot is already the resumed session's last recorded snapshot —
 			// nothing new to write for this particular publish.
-			s.resumeNextPosition = nextPosition
-			return
+			s.resumeNextPosition = opened.NextPosition
+			return false
 		}
 	}
 
@@ -423,6 +427,7 @@ func persistSnapshot(
 	if err := store.AppendSnapshotWithEvidence(dbStore, s.dbSessionID, position, dot, format, kind, timestamp, evidence); err != nil {
 		fmt.Fprintf(os.Stderr, "persist snapshot for %s: %v\n", worktreeID, err)
 	}
+	return closedStale
 }
 
 func (b *broker) archiveWorkingSet(worktreeID string) {

@@ -147,7 +147,9 @@ func replayOfflineCommit(t *testing.T, operations []string, expected string) {
 		require.Len(t, live.Snapshots, 1)
 		require.Equal(t, graph.WorkingSnapshots[0].DOT, live.Snapshots[0].Source)
 	}
-	if disposition == "committed" || len(graph.WorkingSnapshots) == 0 {
+	if disposition == "committed" || disposition == "stale" {
 		require.Equal(t, uint64(1), graph.SessionListRevision)
+	} else {
+		require.Zero(t, graph.SessionListRevision)
 	}
 }
