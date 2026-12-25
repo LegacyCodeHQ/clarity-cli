@@ -1,0 +1,47 @@
+type Count: int
+type Evidence: unknown | exactMatch
+type Disposition: open | committed | stale
+type Operation: stop | commitWatched | discardThenCommitOther | commitDifferentContent | commitOnAnotherBranch | commitThenAnother | seed
+type Trace: list<Operation>
+type State: (evidence: Evidence, disposition: Disposition, commits: Count)
+type View: (sessions: Count, saved: Count, live: Count, commits: Count, disposition: Disposition)
+
+let initial: State = (evidence = unknown, disposition = open, commits = 0)
+
+entry fn observe(trace: Trace): View {
+  let state: State = for operation in trace with history = initial {
+    match operation {
+      stop => history
+      commitWatched => (history with evidence = exactMatch)
+      discardThenCommitOther => (history with evidence = unknown)
+      commitDifferentContent => (history with evidence = unknown)
+      commitOnAnotherBranch => (history with evidence = unknown)
+      commitThenAnother => (history with evidence = unknown)
+      seed => match history.evidence {
+        exactMatch => (history with disposition = committed, commits = 1)
+        unknown => (history with disposition = stale)
+      }
+    }
+  }
+  return (sessions = 1, saved = 1, live = 0, commits = state.commits, disposition = state.disposition)
+}
+
+test exactCommitOnSameBranch {
+  observe([stop, commitWatched, seed, seed])
+}
+
+test unrelatedCommitAfterDiscard {
+  observe([stop, discardThenCommitOther, seed])
+}
+
+test commitChangesSameFileToDifferentContents {
+  observe([stop, commitDifferentContent, seed])
+}
+
+test matchingCommitOnAnotherBranch {
+  observe([stop, commitOnAnotherBranch, seed])
+}
+
+test matchingCommitFollowedByAnotherCommit {
+  observe([stop, commitWatched, commitThenAnother, seed])
+}
