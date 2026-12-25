@@ -1,0 +1,3 @@
+test removeDuringFirstWrite
+  reopen([publish, finishWorktree, writeDone])
+  returns (archived = 1, saved = 1, sessions = 1, disposition = worktreeRemoved, association = linked)

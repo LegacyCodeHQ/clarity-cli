@@ -1,0 +1,61 @@
+type Count: int
+op Count: +, ==
+
+type Disposition: open | worktreeRemoved | committed | discarded
+type Link: linked | noArchive
+type Operation: publish | writeDone | finishWorktree | finishCommit | discard
+type Operations: list<Operation>
+type State: (accepted: Count, saved: Count, requested: Disposition, closed: Disposition)
+type View: (archived: Count, saved: Count, sessions: Count, disposition: Disposition, association: Link)
+
+let initial: State = (accepted = 0, saved = 0, requested = open, closed = open)
+
+fn closeAfterWrites(state: State): State {
+  return if state.saved == state.accepted {
+    (state with closed = state.requested)
+  } else {
+    state
+  }
+}
+
+fn archivedView(state: State): View {
+  return (archived = state.accepted, saved = state.saved, sessions = 1, disposition = state.closed, association = linked)
+}
+
+entry fn reopen(operations: Operations): View {
+  let state: State = for operation in operations with history = initial {
+    match operation {
+      publish => (history with accepted = history.accepted + 1)
+      writeDone => closeAfterWrites((history with saved = history.saved + 1))
+      finishWorktree => closeAfterWrites((history with requested = worktreeRemoved))
+      finishCommit => closeAfterWrites((history with requested = committed))
+      discard => closeAfterWrites((history with requested = discarded))
+    }
+  }
+  return match state.closed {
+    open => (archived = 0, saved = state.saved, sessions = 1, disposition = open, association = noArchive)
+    worktreeRemoved => archivedView(state)
+    committed => archivedView(state)
+    discarded => (archived = 0, saved = state.saved, sessions = 1, disposition = discarded, association = noArchive)
+  }
+}
+
+test writeFirstThenRemove {
+  reopen([publish, writeDone, finishWorktree])
+}
+
+test removeDuringFirstWrite {
+  reopen([publish, finishWorktree, writeDone])
+}
+
+test removeDuringLaterWrite {
+  reopen([publish, writeDone, publish, finishWorktree, writeDone])
+}
+
+test commitDuringFirstWrite {
+  reopen([publish, finishCommit, writeDone])
+}
+
+test discardDuringFirstWrite {
+  reopen([publish, discard, writeDone])
+}

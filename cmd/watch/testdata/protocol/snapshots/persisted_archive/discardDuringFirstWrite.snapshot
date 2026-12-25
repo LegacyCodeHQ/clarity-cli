@@ -1,0 +1,3 @@
+test discardDuringFirstWrite
+  reopen([publish, discard, writeDone])
+  returns (archived = 0, saved = 1, sessions = 1, disposition = discarded, association = noArchive)
