@@ -1,32 +1,34 @@
 package watch
 
 import (
+	"path/filepath"
 	"testing"
 
-	"github.com/LegacyCodeHQ/clarity/cmd/watch/protocol"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func TestWorktreeIDForMain(t *testing.T) {
-	assert.Equal(t, "main", worktreeIDFor("/any/path", protocol.WorktreeKindMain))
-}
+func TestLinkedWorktreeID_StableUntilGitRecreatesWorktree(t *testing.T) {
+	repo := initRepoWithCommit(t)
+	path := filepath.Join(t.TempDir(), "linked")
+	runGit(t, repo, "worktree", "add", "-b", "feature-a", path)
+	first, err := linkedWorktreeID(path)
+	require.NoError(t, err)
+	assert.True(t, currentWorktreeMatches(path, first))
 
-func TestWorktreeIDForLinkedIsStable(t *testing.T) {
-	a := worktreeIDFor("/tmp/foo-feat", protocol.WorktreeKindLinked)
-	b := worktreeIDFor("/tmp/foo-feat", protocol.WorktreeKindLinked)
-	assert.Equal(t, a, b, "worktree id must be stable for the same path")
-}
+	// Read from disk again, as a new watch process would on the same checkout.
+	rediscovered, err := linkedWorktreeID(path)
+	require.NoError(t, err)
+	assert.Equal(t, first, rediscovered)
 
-func TestWorktreeIDForLinkedHasPrefixAndLength(t *testing.T) {
-	id := worktreeIDFor("/tmp/foo-feat", protocol.WorktreeKindLinked)
-	assert.Contains(t, id, "wt-", "linked worktree id should be prefixed")
-	assert.Equal(t, len("wt-")+8, len(id), "linked worktree id should be wt- + 8 hex chars")
-}
-
-func TestWorktreeIDForLinkedDistinguishesPaths(t *testing.T) {
-	a := worktreeIDFor("/tmp/foo-feat-a", protocol.WorktreeKindLinked)
-	b := worktreeIDFor("/tmp/foo-feat-b", protocol.WorktreeKindLinked)
-	assert.NotEqual(t, a, b)
+	runGit(t, repo, "worktree", "remove", "--force", path)
+	runGit(t, repo, "worktree", "add", "-b", "feature-b", path)
+	assert.False(t, currentWorktreeMatches(path, first))
+	replacement, err := linkedWorktreeID(path)
+	require.NoError(t, err)
+	assert.NotEqual(t, first, replacement)
+	assert.True(t, currentWorktreeMatches(path, replacement))
+	assert.False(t, currentWorktreeMatches(path, first))
 }
 
 func TestMainRepoLabel(t *testing.T) {

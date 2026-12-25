@@ -67,7 +67,12 @@ func planInitialWorktrees(cwd string) ([]protocol.WorktreeDescriptor, error) {
 		if !pathExists(w.Path) {
 			continue
 		}
-		descriptors = append(descriptors, descriptorForLinked(w))
+		desc, err := descriptorForLinked(w)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "identify linked worktree %s: %v\n", w.Path, err)
+			continue
+		}
+		descriptors = append(descriptors, desc)
 	}
 	return descriptors, nil
 }
@@ -82,14 +87,18 @@ func descriptorForMain(path, branch string) protocol.WorktreeDescriptor {
 	}
 }
 
-func descriptorForLinked(w git.Worktree) protocol.WorktreeDescriptor {
+func descriptorForLinked(w git.Worktree) (protocol.WorktreeDescriptor, error) {
+	id, err := linkedWorktreeID(w.Path)
+	if err != nil {
+		return protocol.WorktreeDescriptor{}, err
+	}
 	return protocol.WorktreeDescriptor{
-		ID:     worktreeIDFor(w.Path, protocol.WorktreeKindLinked),
+		ID:     id,
 		Path:   w.Path,
 		Label:  linkedRepoLabel(w.Path),
 		Kind:   protocol.WorktreeKindLinked,
 		Active: true,
-	}
+	}, nil
 }
 
 func mainBranch(worktrees []git.Worktree) string {
@@ -209,7 +218,9 @@ func (s *supervisor) spawnWatcher(parent context.Context, desc protocol.Worktree
 		s.finishWatcher(desc.ID)
 		return
 	}
-	publishCurrentGraph(desc.ID, desc.Path, s.opts, s.b, s.formatter)
+	publishCurrentGraphWhen(desc.ID, desc.Path, s.opts, s.b, s.formatter, func() bool {
+		return currentWorktreeMatches(desc.Path, desc.ID)
+	})
 }
 
 func (s *supervisor) watcherExited(ctx context.Context, desc protocol.WorktreeDescriptor, current *worktreeWatch, err error) {
@@ -334,21 +345,33 @@ func (s *supervisor) reconcileWorktrees(ctx context.Context) {
 	}
 
 	seen := make(map[string]bool)
+	descriptors := make([]protocol.WorktreeDescriptor, 0, len(worktrees))
+	complete := true
 	for _, w := range worktrees {
 		if !pathExists(w.Path) {
 			continue
 		}
 		if w.Kind == git.WorktreeKindMain {
-			s.spawnWatcher(ctx, descriptorForMain(w.Path, w.Branch))
+			descriptors = append(descriptors, descriptorForMain(w.Path, w.Branch))
 			continue
 		}
-		desc := descriptorForLinked(w)
+		desc, err := descriptorForLinked(w)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "identify linked worktree %s: %v\n", w.Path, err)
+			complete = false
+			continue
+		}
 		seen[desc.ID] = true
-		s.spawnWatcher(ctx, desc)
+		descriptors = append(descriptors, desc)
 	}
 
-	for _, worktreeID := range s.linkedWatchersMissingFrom(seen) {
-		s.finishWatcher(worktreeID)
+	if complete {
+		for _, worktreeID := range s.linkedWatchersMissingFrom(seen) {
+			s.finishWatcher(worktreeID)
+		}
+	}
+	for _, desc := range descriptors {
+		s.spawnWatcher(ctx, desc)
 	}
 }
 

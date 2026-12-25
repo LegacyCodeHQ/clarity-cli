@@ -47,7 +47,7 @@ const (
 // One descriptor per tab in the viewer.
 type WorktreeDescriptor struct {
 	// ID is a stable identifier for the tree across reconnects.
-	// "main" for the repository's main worktree; "wt-<hash8>" otherwise.
+	// "main" for the repository's main worktree; an opaque "wt-" ID otherwise.
 	ID string `json:"id"`
 	// Path is the absolute path to the working tree on disk.
 	Path string `json:"path"`

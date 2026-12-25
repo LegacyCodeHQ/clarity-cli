@@ -34,13 +34,17 @@ func watchAndRebuild(ctx context.Context, worktreeID, worktreePath string, opts 
 		events: watcher.Events,
 		errors: watcher.Errors,
 		add:    watcher.Add,
+		matchesWorktree: func() bool {
+			return currentWorktreeMatches(worktreePath, worktreeID)
+		},
 	})
 }
 
 type watchNotifications struct {
-	events <-chan fsnotify.Event
-	errors <-chan error
-	add    watchDirAdder
+	events          <-chan fsnotify.Event
+	errors          <-chan error
+	add             watchDirAdder
+	matchesWorktree func() bool
 }
 
 func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *watchOptions, b *broker, formatter formatters.Formatter, notifications watchNotifications) error {
@@ -85,6 +89,9 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 		return nil
 	}
 	confirmGraphHEAD := func() bool {
+		if notifications.matchesWorktree != nil && !notifications.matchesWorktree() {
+			return false
+		}
 		head, err := git.GetHEADState(worktreePath)
 		if err == nil && head == lastHEAD {
 			return true
@@ -171,6 +178,9 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 			// independent of the meta-watcher, which is the main trigger.
 			if !pathExists(worktreePath) {
 				b.markWorktreeFinished(worktreeID)
+				return nil
+			}
+			if notifications.matchesWorktree != nil && !notifications.matchesWorktree() {
 				return nil
 			}
 			state, err := git.GetRepositoryState(worktreePath)

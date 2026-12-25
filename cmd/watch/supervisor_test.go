@@ -281,7 +281,8 @@ func TestSupervisor_VanishedWorktreeSelfFinishes(t *testing.T) {
 	defer cancel()
 
 	// Spawn the watcher directly, bypassing the meta-watcher entirely.
-	desc := descriptorForLinked(git.Worktree{Path: wt, Branch: "feat/gone"})
+	desc, err := descriptorForLinked(git.Worktree{Path: wt, Branch: "feat/gone"})
+	require.NoError(t, err)
 	sup.spawnWatcher(ctx, desc)
 
 	require.Eventually(t, func() bool {

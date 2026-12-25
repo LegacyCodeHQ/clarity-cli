@@ -98,3 +98,22 @@ buttermilk check cmd/watch/testdata/protocol/watcher_restart.bm
 buttermilk test cmd/watch/testdata/protocol/watcher_restart.bm
 go test ./cmd/watch -run '^TestWatchSupervisorRestartModel$'
 ```
+
+## Worktree replacement
+
+`worktree_replacement.bm` models removing a linked worktree and creating a new
+one at the same path, both with and without a scan in between. The Go replay
+holds a publication from the old watcher until the replacement is live. It
+checks that the first tab and SQLite session freeze with their original graph
+and that the replacement has its own active tab and SQLite session. Switching
+branches in place keeps the original tab and timeline.
+
+Linked worktree IDs include a token in Git's per-worktree directory. Clarity
+keeps legacy path-only sessions in SQLite under their original IDs, available
+through the persisted session API. A new ID starts its own history.
+
+```sh
+buttermilk check cmd/watch/testdata/protocol/worktree_replacement.bm
+buttermilk test cmd/watch/testdata/protocol/worktree_replacement.bm
+go test ./cmd/watch -run '^TestWatchWorktreeReplacementModel$'
+```
