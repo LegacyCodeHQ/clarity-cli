@@ -204,6 +204,13 @@ func (s *supervisor) spawnWatcher(parent context.Context, desc protocol.Worktree
 	s.watchers[desc.ID] = current
 	s.mu.Unlock()
 	s.b.registerWorktree(desc)
+
+	// Account for commits made while the previous watcher was stopped before
+	// a clean seed can clear the working set.
+	seedHEAD, seedErr := git.GetHEADState(desc.Path)
+	if seedErr == nil && currentWorktreeMatches(desc.Path, desc.ID) {
+		seedErr = s.b.observeWorktreeHEAD(desc.ID, desc.Path, s.b.worktreeHEAD(desc.ID), seedHEAD)
+	}
 	watch := s.watch
 	if watch == nil {
 		watch = watchAndRebuild
@@ -220,9 +227,20 @@ func (s *supervisor) spawnWatcher(parent context.Context, desc protocol.Worktree
 		s.finishWatcher(desc.ID)
 		return
 	}
+	if seedErr != nil {
+		fmt.Fprintf(os.Stderr, "read watch startup HEAD for %s: %v\n", desc.ID, seedErr)
+		seedRetry <- struct{}{}
+		return
+	}
+	headChanged := false
 	if publishCurrentGraphWhen(desc.ID, desc.Path, s.opts, s.b, s.formatter, func() bool {
-		return currentWorktreeMatches(desc.Path, desc.ID)
-	}) {
+		if !currentWorktreeMatches(desc.Path, desc.ID) {
+			return false
+		}
+		head, err := git.GetHEADState(desc.Path)
+		headChanged = err != nil || head != seedHEAD
+		return !headChanged
+	}) || headChanged {
 		seedRetry <- struct{}{}
 	}
 }

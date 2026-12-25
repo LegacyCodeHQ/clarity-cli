@@ -67,8 +67,21 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 			debounceTimer.Reset(debounceInterval)
 		}
 	}
+	lastHEAD := b.worktreeHEAD(worktreeID)
+	observeHEAD := func(head git.HEADState) error {
+		if err := b.observeWorktreeHEAD(worktreeID, worktreePath, lastHEAD, head); err != nil {
+			return err
+		}
+		lastHEAD = head
+		return nil
+	}
 	lastGitState, err := git.GetRepositoryState(worktreePath)
-	lastHEAD := lastGitState.HEAD
+	if err == nil {
+		if notifications.matchesWorktree != nil && !notifications.matchesWorktree() {
+			return nil
+		}
+		err = observeHEAD(lastGitState.HEAD)
+	}
 	if err != nil {
 		if finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
 			return nil
@@ -83,22 +96,6 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 		return fingerprint
 	}
 	lastDirtySources := sampleDirtySources(lastGitState)
-	observeHEAD := func(head git.HEADState) error {
-		if head == lastHEAD {
-			return nil
-		}
-		// A different checkout can expose existing commits while carrying
-		// dirty edits across. Keep the working set and track the new ref.
-		if lastHEAD.Commit != "" && head.Ref == lastHEAD.Ref {
-			commitHistory, err := git.GetCommitHistory(worktreePath, lastHEAD.Commit, head.Commit)
-			if err != nil {
-				return err
-			}
-			b.archiveWorkingSetWithCommitHistory(worktreeID, commitHistory)
-		}
-		lastHEAD = head
-		return nil
-	}
 	confirmGraphHEAD := func() bool {
 		if notifications.matchesWorktree != nil && !notifications.matchesWorktree() {
 			return false

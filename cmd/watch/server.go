@@ -19,6 +19,7 @@ import (
 	"github.com/LegacyCodeHQ/clarity/cmd/watch/protocol"
 	"github.com/LegacyCodeHQ/clarity/cmd/watch/store"
 	"github.com/LegacyCodeHQ/clarity/vcs"
+	"github.com/LegacyCodeHQ/clarity/vcs/git"
 	"github.com/google/uuid"
 )
 
@@ -34,6 +35,8 @@ type worktreeState struct {
 	history        []protocol.GraphSnapshot
 	archivedCycles []protocol.SnapshotCollection
 	hasState       bool
+	// observedHEAD survives a watcher restart for this worktree. broker.mu protects it.
+	observedHEAD git.HEADState
 	// sessionStarted records whether this worktree's first snapshot (the
 	// watcher-attach state) has already been emitted. Set once and never reset,
 	// so the session-start marker doesn't reappear after commit/archive cycles.
@@ -148,6 +151,36 @@ func (b *broker) registerWorktree(desc protocol.WorktreeDescriptor) {
 			fmt.Fprintf(os.Stderr, "persist worktree %s: %v\n", desc.ID, err)
 		}
 	}
+}
+
+func (b *broker) worktreeHEAD(worktreeID string) git.HEADState {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if s := b.worktreeStates[worktreeID]; s != nil {
+		return s.observedHEAD
+	}
+	return git.HEADState{}
+}
+
+func (b *broker) observeWorktreeHEAD(worktreeID, path string, previous, head git.HEADState) error {
+	if previous == head {
+		return nil
+	}
+	// Switching checkouts can carry uncommitted edits across refs. Only a
+	// change to the same ref can end the working set with a commit.
+	if previous.Commit != "" && previous.Ref == head.Ref {
+		commits, err := git.GetCommitHistory(path, previous.Commit, head.Commit)
+		if err != nil {
+			return err
+		}
+		b.archiveWorkingSetWithCommitHistory(worktreeID, commits)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if s := b.worktreeStates[worktreeID]; s != nil {
+		s.observedHEAD = head
+	}
+	return nil
 }
 
 // setChangedFiles records how many uncommitted files a worktree has and
