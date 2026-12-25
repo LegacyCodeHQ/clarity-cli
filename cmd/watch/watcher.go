@@ -280,6 +280,9 @@ func publishCurrentGraphWhen(worktreeID, worktreePath string, opts *watchOptions
 	if clean {
 		b.setChangedFiles(worktreeID, 0)
 		b.clearWorkingSet(worktreeID)
+		if errors.Is(err, errCleanWorktree) {
+			b.reconcileCleanSessions(worktreeID)
+		}
 		return
 	}
 	if changed, countErr := countUncommittedFiles(worktreePath); countErr == nil {

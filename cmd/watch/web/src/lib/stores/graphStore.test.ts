@@ -14,8 +14,9 @@ const openSession = { id: 1, worktreeId: 'main', runId: 1, number: 1, createdAt:
 const savedSession = { ...openSession, closedAt: timestamp, closedReason: 'committed', commitCount: 1 };
 const savedGraph = 'digraph { saved; }';
 const snapshot = { id: 1, worktreeId: 'main', timestamp, dot: savedGraph };
-const graphEvent = (streamId: string, archived = false) => normalizeGraphStreamPayload({
+const graphEvent = (streamId: string, archived = false, sessionListRevision = 0) => normalizeGraphStreamPayload({
   streamId,
+  sessionListRevision,
   worktrees: [{ id: 'main', kind: 'main', active: true }],
   workingSnapshots: archived || streamId !== 'before' ? [] : [snapshot],
   pastCollections: archived
@@ -86,4 +87,21 @@ it('ignores a session list response from before the restart', async () => {
   finishOldRequest(staleResponse);
   await vi.waitFor(() => expect(readStaleList).toHaveBeenCalledOnce());
   expectHistory('archiveRemainsSelectableAfterRestart');
+});
+
+it('refreshes saved history when a clean startup recovers an open session', async () => {
+  const staleSession = { ...openSession, closedAt: timestamp, closedReason: 'stale' };
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json([openSession]))
+    .mockResolvedValueOnce(Response.json([staleSession]));
+  vi.stubGlobal('fetch', fetch);
+
+  graphStore.mergePayload(graphEvent('after'));
+  await vi.waitFor(() => expect(get(graphStore).persistedSessions).toHaveLength(1));
+  expectHistory('openSessionIsHidden');
+
+  graphStore.mergePayload(graphEvent('after', false, 1));
+  await vi.waitFor(() => expectHistory('archiveRemainsSelectableAfterRestart'));
+  graphStore.mergePayload(graphEvent('after', false, 1));
+  expect(fetch.mock.calls).toEqual([['/sessions'], ['/sessions']]);
 });

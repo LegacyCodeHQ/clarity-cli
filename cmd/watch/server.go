@@ -42,6 +42,9 @@ type worktreeState struct {
 	// are protected by update. The first snapshot opens or resumes a session.
 	dbSessionID   int64
 	dbSnapshotPos int
+	// priorSessionsReconciled is set after deciding whether to resume or close
+	// sessions carried over from an earlier run. It is protected by update.
+	priorSessionsReconciled bool
 }
 
 func (s *worktreeState) finishUpdate() {
@@ -60,6 +63,8 @@ type broker struct {
 	worktreeStates map[string]*worktreeState
 	nextID         int64
 	nextCycleID    int64
+
+	sessionListRevision uint64
 	// format is the session-global render format ("dot" or "mermaid") echoed to
 	// clients so the viewer knows how to render each snapshot's DOT payload. An
 	// empty value is treated as "dot".
@@ -328,6 +333,7 @@ func persistSnapshot(
 		}
 		s.dbSessionID = sessionID
 		s.dbSnapshotPos = nextPosition
+		s.priorSessionsReconciled = true
 		if matched {
 			// dot is already the resumed session's last recorded snapshot —
 			// nothing new to write for this particular publish.
@@ -447,6 +453,32 @@ func (b *broker) clearWorkingSet(worktreeID string) {
 	}
 }
 
+func (b *broker) reconcileCleanSessions(worktreeID string) {
+	s, _ := b.lockActiveWorktreeUpdate(worktreeID)
+	if s == nil {
+		return
+	}
+	defer s.finishUpdate()
+	dbStore, runID := b.dbStore, b.runID
+	b.mu.Unlock()
+	if dbStore == nil || s.priorSessionsReconciled {
+		return
+	}
+
+	changed, err := store.ClosePreviousOpenSessions(dbStore, worktreeID, runID)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return
+	}
+	s.priorSessionsReconciled = true
+	if changed {
+		b.mu.Lock()
+		b.sessionListRevision++
+		b.broadcastLocked()
+		b.mu.Unlock()
+	}
+}
+
 func (b *broker) broadcastLocked() {
 	payload, ok := b.currentPayloadLocked()
 	if !ok {
@@ -490,6 +522,7 @@ func (b *broker) currentPayloadLocked() (protocol.GraphStreamPayload, bool) {
 
 	return protocol.GraphStreamPayload{
 		StreamID:               b.streamID,
+		SessionListRevision:    b.sessionListRevision,
 		Worktrees:              worktrees,
 		Format:                 b.format,
 		WorkingSnapshots:       working,

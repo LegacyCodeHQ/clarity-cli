@@ -65,6 +65,9 @@ func buildGraph(worktreePath string, opts *watchOptions, formatter formatters.Fo
 		return "", err
 	}
 	if len(filePaths) == 0 {
+		if len(defaultAnchorFiles) == 0 {
+			return "", errCleanWorktree
+		}
 		return "", errNoUncommittedChanges
 	}
 
@@ -189,6 +192,7 @@ func buildGraph(worktreePath string, opts *watchOptions, formatter formatters.Fo
 }
 
 var errNoUncommittedChanges = fmt.Errorf("no uncommitted changes")
+var errCleanWorktree = fmt.Errorf("clean worktree: %w", errNoUncommittedChanges)
 
 // countUncommittedFiles returns how many files in the worktree are changed,
 // added or deleted relative to HEAD. It deliberately ignores the graph scope

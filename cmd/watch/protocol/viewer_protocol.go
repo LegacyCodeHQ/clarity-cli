@@ -94,8 +94,10 @@ type CommitSummary struct {
 // GraphStreamPayload is the wire payload for SSE "graph" events.
 type GraphStreamPayload struct {
 	// StreamID identifies the broker run that issued the snapshot and collection IDs.
-	StreamID  string               `json:"streamId,omitempty"`
-	Worktrees []WorktreeDescriptor `json:"worktrees"`
+	StreamID string `json:"streamId,omitempty"`
+	// SessionListRevision changes when the broker recovers sessions from an earlier run.
+	SessionListRevision uint64               `json:"sessionListRevision,omitempty"`
+	Worktrees           []WorktreeDescriptor `json:"worktrees"`
 	// Format is the render format of every snapshot's DOT field for this watch
 	// session ("dot" or "mermaid"). Session-global; clients treat an empty value
 	// as "dot".

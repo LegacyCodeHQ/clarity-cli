@@ -68,6 +68,7 @@ function createGraphStore() {
   const { subscribe, update } = writable<ViewerState>(initialState);
   let dwellTimer: ReturnType<typeof setTimeout> | null = null;
   let sessionListRequest: symbol | null = null;
+  let sessionListRevision = 0;
 
   async function refreshPersistedSessions() {
     const request = Symbol();
@@ -115,7 +116,9 @@ function createGraphStore() {
     subscribe,
 
     mergePayload: (payload: GraphStreamPayload) => {
-      let refreshSessions = sessionListRequest === null;
+      const revision = payload.sessionListRevision ?? 0;
+      let refreshSessions = sessionListRequest === null || revision !== sessionListRevision;
+      sessionListRevision = revision;
       applyAndSync((state) => {
         // After a restart, archives from the old stream are only in the database.
         refreshSessions ||= payload.streamId !== undefined
@@ -182,6 +185,7 @@ function createGraphStore() {
 
     reset: () => {
       sessionListRequest = null;
+      sessionListRevision = 0;
       update(() => initialState);
     },
   };

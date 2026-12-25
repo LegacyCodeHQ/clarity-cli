@@ -129,6 +129,18 @@ func CloseSessionStale(db *sql.DB, sessionID int64) error {
 	return closeSessionWithoutCommit(db, sessionID, "stale")
 }
 
+// ClosePreviousOpenSessions closes orphaned sessions when the worktree no longer
+// has a graph that could resume them. It preserves their snapshots.
+func ClosePreviousOpenSessions(db *sql.DB, worktreeID string, runID int64) (bool, error) {
+	result, err := db.Exec(`UPDATE sessions SET closed_at = ?, closed_reason = 'stale'
+		WHERE worktree_id = ? AND closed_at IS NULL AND run_id < ?`, time.Now().UTC(), worktreeID, runID)
+	if err != nil {
+		return false, fmt.Errorf("close prior open sessions for worktree %s: %w", worktreeID, err)
+	}
+	count, err := result.RowsAffected()
+	return count > 0, err
+}
+
 func closeSessionWithoutCommit(db *sql.DB, sessionID int64, reason string) error {
 	closeSQL := `UPDATE sessions SET closed_at = ?, closed_reason = ? WHERE id = ?`
 	if _, err := db.Exec(closeSQL, time.Now().UTC(), reason, sessionID); err != nil {
