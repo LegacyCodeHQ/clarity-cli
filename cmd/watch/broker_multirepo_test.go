@@ -33,8 +33,8 @@ func TestBroker_RegisterWorktree_EmitsTabsToSubscribers(t *testing.T) {
 
 func TestBroker_PublishToMultipleWorktrees_FlatPayloadTaggedByWorktreeID(t *testing.T) {
 	b := newBroker()
-	b.registerWorktree(protocol.WorktreeDescriptor{ID: "main", Path: "/repo", Label: "main", Kind: protocol.WorktreeKindMain})
-	b.registerWorktree(protocol.WorktreeDescriptor{ID: "wt-aaaaaaaa", Path: "/tmp/wt", Label: "wt", Kind: protocol.WorktreeKindLinked})
+	b.registerWorktree(protocol.WorktreeDescriptor{ID: "main", Path: "/repo", Label: "main", Kind: protocol.WorktreeKindMain, Active: true})
+	b.registerWorktree(protocol.WorktreeDescriptor{ID: "wt-aaaaaaaa", Path: "/tmp/wt", Label: "wt", Kind: protocol.WorktreeKindLinked, Active: true})
 
 	ch := b.subscribe()
 	defer b.unsubscribe(ch)
@@ -72,7 +72,7 @@ done:
 
 func TestBroker_MarksSessionStartOncePerWorktree(t *testing.T) {
 	b := newBroker()
-	b.registerWorktree(protocol.WorktreeDescriptor{ID: "main", Path: "/repo", Kind: protocol.WorktreeKindMain})
+	b.registerWorktree(protocol.WorktreeDescriptor{ID: "main", Path: "/repo", Kind: protocol.WorktreeKindMain, Active: true})
 
 	// The first snapshot recorded for a repo is the session start: it captures
 	// whatever already existed in the working tree when the watcher attached.
@@ -106,8 +106,8 @@ func TestBroker_MarksSessionStartOncePerWorktree(t *testing.T) {
 
 func TestBroker_ArchiveOnlyAffectsThatWorktree(t *testing.T) {
 	b := newBroker()
-	b.registerWorktree(protocol.WorktreeDescriptor{ID: "main", Path: "/repo", Kind: protocol.WorktreeKindMain})
-	b.registerWorktree(protocol.WorktreeDescriptor{ID: "wt-aaaaaaaa", Path: "/tmp/wt", Kind: protocol.WorktreeKindLinked})
+	b.registerWorktree(protocol.WorktreeDescriptor{ID: "main", Path: "/repo", Kind: protocol.WorktreeKindMain, Active: true})
+	b.registerWorktree(protocol.WorktreeDescriptor{ID: "wt-aaaaaaaa", Path: "/tmp/wt", Kind: protocol.WorktreeKindLinked, Active: true})
 
 	b.publish("main", "digraph p {}")
 	b.publish("wt-aaaaaaaa", "digraph w {}")
@@ -131,8 +131,8 @@ func TestBroker_ArchiveOnlyAffectsThatWorktree(t *testing.T) {
 
 func TestBroker_UnregisterWorktree_DropsTabAndHistory(t *testing.T) {
 	b := newBroker()
-	b.registerWorktree(protocol.WorktreeDescriptor{ID: "main", Path: "/repo", Kind: protocol.WorktreeKindMain})
-	b.registerWorktree(protocol.WorktreeDescriptor{ID: "wt-aaaaaaaa", Path: "/tmp/wt", Kind: protocol.WorktreeKindLinked})
+	b.registerWorktree(protocol.WorktreeDescriptor{ID: "main", Path: "/repo", Kind: protocol.WorktreeKindMain, Active: true})
+	b.registerWorktree(protocol.WorktreeDescriptor{ID: "wt-aaaaaaaa", Path: "/tmp/wt", Kind: protocol.WorktreeKindLinked, Active: true})
 	b.publish("main", "digraph p {}")
 	b.publish("wt-aaaaaaaa", "digraph w {}")
 

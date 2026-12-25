@@ -25,8 +25,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBroker_PublishAndSubscribe(t *testing.T) {
+func newMainWorktreeBroker(path string) *broker {
 	b := newBroker()
+	b.registerWorktree(protocol.WorktreeDescriptor{ID: mainWorktreeID, Path: path, Kind: protocol.WorktreeKindMain, Active: true})
+	return b
+}
+
+func TestBroker_PublishAndSubscribe(t *testing.T) {
+	b := newMainWorktreeBroker("/repo")
 	ch := b.subscribe()
 	defer b.unsubscribe(ch)
 
@@ -45,7 +51,7 @@ func TestBroker_PublishAndSubscribe(t *testing.T) {
 }
 
 func TestBroker_NewSubscriberReceivesLatest(t *testing.T) {
-	b := newBroker()
+	b := newMainWorktreeBroker("/repo")
 	b.publish("main", "digraph { X -> Y; }")
 
 	ch := b.subscribe()
@@ -63,7 +69,7 @@ func TestBroker_NewSubscriberReceivesLatest(t *testing.T) {
 }
 
 func TestBroker_MultipleSubscribers(t *testing.T) {
-	b := newBroker()
+	b := newMainWorktreeBroker("/repo")
 	ch1 := b.subscribe()
 	ch2 := b.subscribe()
 	defer b.unsubscribe(ch1)
@@ -108,7 +114,7 @@ func TestBuildWatchPageTitle(t *testing.T) {
 }
 
 func TestHandleSSE_StreamsGraphEvent(t *testing.T) {
-	b := newBroker()
+	b := newMainWorktreeBroker("/repo")
 
 	// Pre-publish so the subscriber gets data immediately on subscribe.
 	b.publish("main", "digraph { test; }")
@@ -132,7 +138,7 @@ func TestHandleSSE_StreamsGraphEvent(t *testing.T) {
 }
 
 func TestHandleSSE_MultiLineData(t *testing.T) {
-	b := newBroker()
+	b := newMainWorktreeBroker("/repo")
 
 	multiLine := "digraph {\n  A -> B;\n}"
 	b.publish("main", multiLine)
@@ -158,7 +164,7 @@ func TestHandleSSE_MultiLineData(t *testing.T) {
 }
 
 func TestBroker_PublishSkipsDuplicateSnapshots(t *testing.T) {
-	b := newBroker()
+	b := newMainWorktreeBroker("/repo")
 	ch := b.subscribe()
 	defer b.unsubscribe(ch)
 
@@ -175,7 +181,7 @@ func TestBroker_PublishSkipsDuplicateSnapshots(t *testing.T) {
 }
 
 func TestBroker_NewPayloadOverwritesQueuedStalePayload(t *testing.T) {
-	b := newBroker()
+	b := newMainWorktreeBroker("/repo")
 	ch := b.subscribe()
 	defer b.unsubscribe(ch)
 
@@ -196,7 +202,7 @@ func TestBroker_NewPayloadOverwritesQueuedStalePayload(t *testing.T) {
 }
 
 func TestBroker_ArchiveWorkingSetClearsActiveSnapshots(t *testing.T) {
-	b := newBroker()
+	b := newMainWorktreeBroker("/repo")
 	ch := b.subscribe()
 	defer b.unsubscribe(ch)
 
@@ -219,7 +225,7 @@ func TestBroker_ArchiveWorkingSetClearsActiveSnapshots(t *testing.T) {
 }
 
 func TestBroker_ArchiveWorkingSetCarriesCommitHistory(t *testing.T) {
-	b := newBroker()
+	b := newMainWorktreeBroker("/repo")
 	ch := b.subscribe()
 	defer b.unsubscribe(ch)
 
@@ -255,7 +261,7 @@ func TestBroker_ArchiveWorkingSetCarriesCommitHistory(t *testing.T) {
 }
 
 func TestBroker_ArchiveWorkingSetWithCommitHistorySkipsWhenNoCommits(t *testing.T) {
-	b := newBroker()
+	b := newMainWorktreeBroker("/repo")
 	ch := b.subscribe()
 	defer b.unsubscribe(ch)
 
@@ -287,7 +293,7 @@ func TestBroker_ArchiveWorkingSetWithCommitHistorySkipsWhenNoCommits(t *testing.
 }
 
 func TestBroker_NewSubscriberReceivesArchivedState(t *testing.T) {
-	b := newBroker()
+	b := newMainWorktreeBroker("/repo")
 	b.publish("main", "digraph { A; }")
 	b.archiveWorkingSet("main")
 
@@ -308,7 +314,7 @@ func TestBroker_NewSubscriberReceivesArchivedState(t *testing.T) {
 }
 
 func TestBroker_ArchiveWorkingSetAcrossCycles(t *testing.T) {
-	b := newBroker()
+	b := newMainWorktreeBroker("/repo")
 	ch := b.subscribe()
 	defer b.unsubscribe(ch)
 
@@ -336,7 +342,7 @@ func TestBroker_ArchiveWorkingSetAcrossCycles(t *testing.T) {
 }
 
 func TestBroker_ClearWorkingSetDoesNotArchive(t *testing.T) {
-	b := newBroker()
+	b := newMainWorktreeBroker("/repo")
 	ch := b.subscribe()
 	defer b.unsubscribe(ch)
 
@@ -357,7 +363,7 @@ func TestBroker_ClearWorkingSetDoesNotArchive(t *testing.T) {
 }
 
 func TestHandleSSE_StreamsJSONPayload(t *testing.T) {
-	b := newBroker()
+	b := newMainWorktreeBroker("/repo")
 	b.publish("main", "digraph { A; }")
 	b.publish("main", "digraph { B; }")
 
@@ -504,7 +510,7 @@ func TestBuildGraph_MermaidFormat(t *testing.T) {
 }
 
 func TestBroker_PayloadCarriesSessionFormat(t *testing.T) {
-	b := newBroker()
+	b := newMainWorktreeBroker("/repo")
 	b.format = "mermaid"
 	ch := b.subscribe()
 	defer b.unsubscribe(ch)
@@ -1183,7 +1189,7 @@ func TestWatchAndRebuild_DetectsFileRename(t *testing.T) {
 	runGit(t, dir, "add", ".")
 	runGit(t, dir, "commit", "-m", "seed")
 
-	b := newBroker()
+	b := newMainWorktreeBroker(dir)
 	formatter, err := formatters.NewFormatter("dot")
 	require.NoError(t, err)
 	opts := &watchOptions{}
@@ -1248,7 +1254,7 @@ func TestWatchAndRebuild_DebounceFiresOnEverySaveCycle(t *testing.T) {
 	runGit(t, dir, "add", ".")
 	runGit(t, dir, "commit", "-m", "seed")
 
-	b := newBroker()
+	b := newMainWorktreeBroker(dir)
 	formatter, err := formatters.NewFormatter("dot")
 	require.NoError(t, err)
 	opts := &watchOptions{}
@@ -1291,7 +1297,7 @@ func TestWatchAndRebuild_GitStatePollDoesNotSampleMidChurnState(t *testing.T) {
 	runGit(t, dir, "add", ".")
 	runGit(t, dir, "commit", "-m", "seed")
 
-	b := newBroker()
+	b := newMainWorktreeBroker(dir)
 	formatter, err := formatters.NewFormatter("dot")
 	require.NoError(t, err)
 	opts := &watchOptions{}

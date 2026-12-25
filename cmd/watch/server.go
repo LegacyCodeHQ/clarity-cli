@@ -261,7 +261,14 @@ func (b *broker) stateForLocked(worktreeID string) *worktreeState {
 
 func (b *broker) publish(worktreeID, dot string) {
 	b.mu.Lock()
-	s := b.stateForLocked(worktreeID)
+	// A rebuild can finish after its watcher was cancelled. Check the tab
+	// under the same lock used to freeze or remove it.
+	idx, ok := b.worktreeIndex[worktreeID]
+	if !ok || !b.worktrees[idx].Active {
+		b.mu.Unlock()
+		return
+	}
+	s := b.worktreeStates[worktreeID]
 	if len(s.history) > 0 && s.history[len(s.history)-1].DOT == dot {
 		b.mu.Unlock()
 		return
