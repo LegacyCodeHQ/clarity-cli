@@ -1,0 +1,3 @@
+test currentWatchStopsPollingButLeavesTheTabActive
+  observeCurrent([removeGitPointer, poll, reconcile, poll, reconcile, poll])
+  returns (tab = active, gitErrors = 0, reconcileErrors = 2)

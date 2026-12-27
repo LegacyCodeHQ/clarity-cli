@@ -1,0 +1,3 @@
+test prunableWorktreeFinishesWithoutRepeatedErrors
+  observe([removeGitPointer, poll, reconcile, poll, reconcile, poll])
+  returns (tab = finished, gitErrors = 0, reconcileErrors = 0)

@@ -1,0 +1,3 @@
+test releasedWatchRepeatsGitErrorsForPrunableWorktree
+  observeReleased([removeGitPointer, poll, reconcile, poll, reconcile, poll])
+  returns (tab = active, gitErrors = 3, reconcileErrors = 0)

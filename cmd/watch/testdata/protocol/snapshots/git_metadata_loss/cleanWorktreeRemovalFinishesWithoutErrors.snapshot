@@ -1,0 +1,3 @@
+test cleanWorktreeRemovalFinishesWithoutErrors
+  observe([removeCheckout, poll, reconcile, poll])
+  returns (tab = finished, gitErrors = 0, reconcileErrors = 0)

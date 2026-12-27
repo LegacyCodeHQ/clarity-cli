@@ -1,0 +1,84 @@
+type Count: int
+op Count: +
+
+type Checkout: valid | prunable | removed
+type Tab: active | finished
+type Watcher: running | stopped
+type Behavior: released | current | finishPrunable
+type Operation: removeGitPointer | removeCheckout | poll | reconcile
+type Trace: list<Operation>
+type State: (checkout: Checkout, tab: Tab, watcher: Watcher, gitErrors: Count, reconcileErrors: Count)
+type View: (tab: Tab, gitErrors: Count, reconcileErrors: Count)
+
+let initial: State = (checkout = valid, tab = active, watcher = running, gitErrors = 0, reconcileErrors = 0)
+
+fn finish(state: State): State {
+  return (state with tab = finished, watcher = stopped)
+}
+
+fn pollGit(state: State, behavior: Behavior): State {
+  return match state.watcher {
+    stopped => state
+    running => match state.checkout {
+      valid => state
+      removed => finish(state)
+      prunable => match behavior {
+        released => (state with gitErrors = state.gitErrors + 1)
+        current => (state with watcher = stopped)
+        finishPrunable => (state with watcher = stopped)
+      }
+    }
+  }
+}
+
+fn reconcileWorktrees(state: State, behavior: Behavior): State {
+  return match state.checkout {
+    valid => state
+    removed => finish(state)
+    prunable => match behavior {
+      released => state
+      current => (state with reconcileErrors = state.reconcileErrors + 1)
+      finishPrunable => finish(state)
+    }
+  }
+}
+
+fn replay(trace: Trace, behavior: Behavior): View {
+  let state: State = for operation in trace with watch = initial {
+    match operation {
+      removeGitPointer => (watch with checkout = prunable)
+      removeCheckout => (watch with checkout = removed)
+      poll => pollGit(watch, behavior)
+      reconcile => reconcileWorktrees(watch, behavior)
+    }
+  }
+  return (tab = state.tab, gitErrors = state.gitErrors, reconcileErrors = state.reconcileErrors)
+}
+
+entry fn observeReleased(trace: Trace): View {
+  return replay(trace, released)
+}
+
+entry fn observeCurrent(trace: Trace): View {
+  return replay(trace, current)
+}
+
+entry fn observe(trace: Trace): View {
+  return replay(trace, finishPrunable)
+}
+
+test releasedWatchRepeatsGitErrorsForPrunableWorktree {
+  observeReleased([removeGitPointer, poll, reconcile, poll, reconcile, poll])
+}
+
+test currentWatchStopsPollingButLeavesTheTabActive {
+  observeCurrent([removeGitPointer, poll, reconcile, poll, reconcile, poll])
+}
+
+test prunableWorktreeFinishesWithoutRepeatedErrors {
+  observe([removeGitPointer, poll, reconcile, poll, reconcile, poll])
+}
+
+test cleanWorktreeRemovalFinishesWithoutErrors {
+  observe([removeCheckout, poll, reconcile, poll])
+}
