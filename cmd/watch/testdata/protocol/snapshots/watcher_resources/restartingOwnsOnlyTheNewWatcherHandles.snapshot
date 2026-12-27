@@ -1,0 +1,3 @@
+test restartingOwnsOnlyTheNewWatcherHandles
+  observe([start, stop, start])
+  returns (status = watching, filesystemHandles = 4)

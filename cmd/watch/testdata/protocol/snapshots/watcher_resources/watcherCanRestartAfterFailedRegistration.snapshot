@@ -1,0 +1,3 @@
+test watcherCanRestartAfterFailedRegistration
+  observe([failRegistration, start])
+  returns (status = watching, filesystemHandles = 4)

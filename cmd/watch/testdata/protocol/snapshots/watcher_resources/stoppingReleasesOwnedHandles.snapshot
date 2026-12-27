@@ -1,0 +1,3 @@
+test stoppingReleasesOwnedHandles
+  observe([start, stop])
+  returns (status = idle, filesystemHandles = 0)

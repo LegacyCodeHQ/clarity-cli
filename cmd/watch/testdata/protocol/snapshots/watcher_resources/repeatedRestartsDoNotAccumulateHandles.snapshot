@@ -1,0 +1,3 @@
+test repeatedRestartsDoNotAccumulateHandles
+  observe([start, stop, start, stop, start, stop])
+  returns (status = idle, filesystemHandles = 0)

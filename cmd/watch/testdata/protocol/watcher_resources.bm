@@ -1,0 +1,41 @@
+type Count: int
+type Status: idle | watching
+type Operation: start | stop | failRegistration
+type Operations: list<Operation>
+type View: (status: Status, filesystemHandles: Count)
+
+let released: View = (status = idle, filesystemHandles = 0)
+
+entry fn observe(operations: Operations): View {
+  return for operation in operations with watcher = released {
+    match operation {
+      start => (status = watching, filesystemHandles = 4)
+      stop => released
+      failRegistration => released
+    }
+  }
+}
+
+test activeWatcherOwnsDirectoryAndEntries {
+  observe([start])
+}
+
+test stoppingReleasesOwnedHandles {
+  observe([start, stop])
+}
+
+test repeatedRestartsDoNotAccumulateHandles {
+  observe([start, stop, start, stop, start, stop])
+}
+
+test restartingOwnsOnlyTheNewWatcherHandles {
+  observe([start, stop, start])
+}
+
+test failedRegistrationReleasesPartiallyOpenedHandles {
+  observe([failRegistration])
+}
+
+test watcherCanRestartAfterFailedRegistration {
+  observe([failRegistration, start])
+}
