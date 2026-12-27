@@ -1,0 +1,3 @@
+test matchingAbsenceIsQuiet
+  read(missing, missing, compare)
+  returns (returned = missing, nativeRun = ran, diagnostic = quiet)

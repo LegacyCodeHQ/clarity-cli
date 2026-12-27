@@ -1,0 +1,3 @@
+test primaryErrorIsAuthoritative
+  read(readError, originalBytes, compare)
+  returns (returned = readError, nativeRun = skipped, diagnostic = quiet)

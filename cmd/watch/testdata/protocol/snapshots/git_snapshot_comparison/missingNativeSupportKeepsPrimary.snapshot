@@ -1,0 +1,3 @@
+test missingNativeSupportKeepsPrimary
+  read(originalBytes, differentBytes, unavailable)
+  returns (returned = originalBytes, nativeRun = skipped, diagnostic = nativeUnavailable)

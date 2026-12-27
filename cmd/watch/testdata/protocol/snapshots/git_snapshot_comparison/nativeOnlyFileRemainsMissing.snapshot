@@ -1,0 +1,3 @@
+test nativeOnlyFileRemainsMissing
+  read(missing, originalBytes, compare)
+  returns (returned = missing, nativeRun = ran, diagnostic = presenceMismatch)

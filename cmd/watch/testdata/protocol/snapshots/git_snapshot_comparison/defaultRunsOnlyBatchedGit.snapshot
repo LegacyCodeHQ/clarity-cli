@@ -1,0 +1,3 @@
+test defaultRunsOnlyBatchedGit
+  read(originalBytes, differentBytes, disabled)
+  returns (returned = originalBytes, nativeRun = skipped, diagnostic = quiet)

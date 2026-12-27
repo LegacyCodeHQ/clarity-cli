@@ -1,0 +1,3 @@
+test nativeMissingFileKeepsPrimary
+  read(originalBytes, missing, compare)
+  returns (returned = originalBytes, nativeRun = ran, diagnostic = presenceMismatch)

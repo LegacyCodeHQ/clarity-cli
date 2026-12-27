@@ -1,0 +1,68 @@
+type Blob: missing | originalBytes | differentBytes | readError
+op Blob: ==
+type Rollout: disabled | unavailable | compare
+type Diagnostic: quiet | nativeUnavailable | presenceMismatch | contentMismatch | nativeReadError
+type Run: skipped | ran
+type View: (returned: Blob, nativeRun: Run, diagnostic: Diagnostic)
+
+entry fn read(primary: Blob, native: Blob, rollout: Rollout): View {
+  let quietResult: View = (returned = primary, nativeRun = skipped, diagnostic = quiet)
+  return if primary == readError {
+    quietResult
+  } else {
+    match rollout {
+      disabled => quietResult
+      unavailable => (quietResult with diagnostic = nativeUnavailable)
+      compare => {
+        let diagnostic: Diagnostic = if native == readError {
+          nativeReadError
+        } else if (primary == missing and native == missing) or (primary == originalBytes and native == originalBytes) or (primary == differentBytes and native == differentBytes) {
+          quiet
+        } else if primary == missing {
+          presenceMismatch
+        } else if native == missing {
+          presenceMismatch
+        } else {
+          contentMismatch
+        }
+        (returned = primary, nativeRun = ran, diagnostic = diagnostic)
+      }
+    }
+  }
+}
+
+test defaultRunsOnlyBatchedGit {
+  read(originalBytes, differentBytes, disabled)
+}
+
+test missingNativeSupportKeepsPrimary {
+  read(originalBytes, differentBytes, unavailable)
+}
+
+test matchingBytesAreQuiet {
+  read(originalBytes, originalBytes, compare)
+}
+
+test matchingAbsenceIsQuiet {
+  read(missing, missing, compare)
+}
+
+test differentBytesKeepPrimary {
+  read(originalBytes, differentBytes, compare)
+}
+
+test nativeOnlyFileRemainsMissing {
+  read(missing, originalBytes, compare)
+}
+
+test nativeMissingFileKeepsPrimary {
+  read(originalBytes, missing, compare)
+}
+
+test nativeErrorKeepsPrimary {
+  read(originalBytes, readError, compare)
+}
+
+test primaryErrorIsAuthoritative {
+  read(readError, originalBytes, compare)
+}

@@ -1,0 +1,3 @@
+test matchingBytesAreQuiet
+  read(originalBytes, originalBytes, compare)
+  returns (returned = originalBytes, nativeRun = ran, diagnostic = quiet)

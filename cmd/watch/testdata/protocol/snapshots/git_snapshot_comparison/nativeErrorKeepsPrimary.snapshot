@@ -1,0 +1,3 @@
+test nativeErrorKeepsPrimary
+  read(originalBytes, readError, compare)
+  returns (returned = originalBytes, nativeRun = ran, diagnostic = nativeReadError)
