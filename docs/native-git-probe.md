@@ -22,7 +22,7 @@ cmake -S "$LIBGIT2_SOURCE" -B "$LIBGIT2_BUILD" \
   -DUSE_AUTH_NTLM=OFF -DUSE_AUTH_NEGOTIATE=OFF -DUSE_SHA256=builtin
 cmake --build "$LIBGIT2_BUILD" --target install --parallel
 export PKG_CONFIG_PATH="$LIBGIT2_PREFIX/lib/pkgconfig"
-go test -tags gitprobe,libgit2probe ./internal/gitprobe
+go test -tags gitprobe,libgit2probe ./internal/gitsnapshot
 
 mkdir -p "$PROBE_BIN"
 go build -trimpath -buildvcs=false -ldflags='-s -w' -tags dev -o "$PROBE_BIN/clarity-base" .
@@ -42,6 +42,34 @@ counts come from a separate Trace2 run.
 The reported CPU time includes user and system time. Peak RSS is the maximum
 reported by `wait4`. Binary sizes cover the full stripped Clarity executables
 and gzip-compressed copies of those executables.
+
+## Opt-in comparison
+
+Build a comparison-enabled Clarity binary from this worktree. Use the libgit2
+installation above and run `make build-web` first.
+
+```sh
+CGO_ENABLED=1 go build -tags dev,libgit2probe -o ./clarity-native .
+CLARITY_GIT_COMPARE=1 ./clarity-native show -c HEAD
+CLARITY_GIT_COMPARE=1 ./clarity-native watch
+```
+
+Clarity uses batched Git for selected source files in commit graphs and for
+loading deleted or renamed source files from the parent snapshot in Show and
+Watch. Both readers receive the same pinned commit and file list. Batched Git
+supplies all results even if libgit2 disagrees or fails. The comparison checks
+file presence and exact blob bytes. Additional paths discovered by language
+resolvers still use the existing Git reader, and live working-tree files
+continue to come from disk. Stage-zero reads remain available through the
+benchmark probe.
+
+Matching runs are quiet. Differences and libgit2 errors print to stderr with
+the commit ID, path count, and a link to report the issue. A difference also
+shows counts by category and the first differing repository-relative path.
+Diagnostics include no file contents. Review paths and native error details
+before posting a report. Git without `cat-file -Z` support uses the existing Git
+reader. Setting the variable on a build without libgit2, or with an older Git
+that cannot batch, prints a warning when a batch is attempted.
 
 ## Measurements
 
