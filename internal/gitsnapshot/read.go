@@ -1,62 +1,16 @@
-//go:build gitprobe
-
-// Package gitprobe compares read-only snapshot access in an experimental CLI.
-package gitprobe
+// Package gitsnapshot reads blobs from immutable Git trees and the stage-zero index.
+package gitsnapshot
 
 import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"os/exec"
-	"path"
 	"strconv"
 	"strings"
 )
-
-const Index = "index"
-
-type Blob struct {
-	Data    []byte
-	Present bool
-}
-
-// Read loads exactly the requested blobs. The revision is the stage-zero index
-// or an immutable commit ID. Paths are repository-relative Git paths.
-func Read(ctx context.Context, backend, repo, revision string, paths []string) ([]Blob, error) {
-	if revision != Index {
-		if _, err := hex.DecodeString(revision); err != nil || (len(revision) != 40 && len(revision) != 64) {
-			return nil, fmt.Errorf("pass index or a full commit ID")
-		}
-	}
-	for _, name := range paths {
-		if name == "." || name == ".." || name != path.Clean(name) || path.IsAbs(name) ||
-			strings.HasPrefix(name, "../") || strings.ContainsRune(name, 0) {
-			return nil, fmt.Errorf("invalid repository path %q", name)
-		}
-	}
-
-	switch backend {
-	case "cli":
-		blobs := make([]Blob, 0, len(paths))
-		for _, name := range paths {
-			result, err := readBatch(ctx, repo, revision, []string{name})
-			if err != nil {
-				return nil, err
-			}
-			blobs = append(blobs, result[0])
-		}
-		return blobs, nil
-	case "batch":
-		return readBatch(ctx, repo, revision, paths)
-	case "native":
-		return readNative(ctx, repo, revision, paths)
-	default:
-		return nil, fmt.Errorf("unknown read backend %q", backend)
-	}
-}
 
 func readBatch(ctx context.Context, repo, revision string, paths []string) ([]Blob, error) {
 	var input strings.Builder
@@ -71,10 +25,14 @@ func readBatch(ctx context.Context, repo, revision string, paths []string) ([]Bl
 	}
 	cmd := exec.CommandContext(ctx, "git", "cat-file", "--batch", "-Z")
 	cmd.Dir = repo
+	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
 	cmd.Stdin = strings.NewReader(input.String())
 	output, err := cmd.Output()
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok {
+			if strings.Contains(string(exit.Stderr), "unknown switch 'Z'") {
+				return nil, ErrBatchUnsupported
+			}
 			return nil, fmt.Errorf("git cat-file: %w: %s", err, exit.Stderr)
 		}
 		return nil, fmt.Errorf("git cat-file: %w", err)

@@ -1,6 +1,7 @@
 package show
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -176,7 +177,7 @@ func runGraph(cmd *cobra.Command, opts *graphOptions) error {
 		}
 	}
 	if len(deletedFiles) > 0 {
-		deletedContent, err = loadDeletedFileContent(opts.repoPath, deletedBaseRef, deletedFiles)
+		deletedContent, err = loadDeletedFileContent(cmd.Context(), opts.repoPath, deletedBaseRef, deletedFiles)
 		if err != nil {
 			return err
 		}
@@ -198,11 +199,6 @@ func runGraph(cmd *cobra.Command, opts *graphOptions) error {
 	}
 
 	emitUnsupportedFileWarning(filePaths)
-
-	contentReader := snapshot.ContentReader()
-	if len(deletedContent) > 0 {
-		contentReader = deletedAwareContentReader(contentReader, deletedContent)
-	}
 
 	modules, err := snapshot.Modules(opts.collapse || opts.moduleSelect != "")
 	if err != nil {
@@ -242,6 +238,21 @@ func runGraph(cmd *cobra.Command, opts *graphOptions) error {
 		return fmt.Errorf("failed to expand dependency resolution universe: %w", err)
 	}
 	resolutionFiles = unionPaths(resolutionFiles, filePaths)
+	var batchFiles []string
+	if toCommit != "" {
+		for _, path := range filePaths {
+			if _, deleted := deletedContent[path]; !deleted && registry.IsSupportedLanguageExtension(filepath.Ext(path)) {
+				batchFiles = append(batchFiles, path)
+			}
+		}
+	}
+	contentReader, err := snapshot.ContentReader(cmd.Context(), batchFiles)
+	if err != nil {
+		return fmt.Errorf("failed to read commit snapshot: %w", err)
+	}
+	if len(deletedContent) > 0 {
+		contentReader = deletedAwareContentReader(contentReader, deletedContent)
+	}
 	graph, err := depgraph.BuildDependencyGraphInUniverse(filePaths, resolutionFiles, contentReader)
 	if err != nil {
 		return fmt.Errorf("failed to build dependency graph: %w", err)
@@ -827,12 +838,15 @@ func collectCommitRenames(opts *graphOptions, fromCommit, toCommit string, isCom
 
 // loadDeletedFileContent reads each deleted file's content from baseRef so the
 // graph can still parse its dependencies and render it as a node.
-func loadDeletedFileContent(repoPath, baseRef string, deletedFiles []string) (map[string][]byte, error) {
+func loadDeletedFileContent(ctx context.Context, repoPath, baseRef string, deletedFiles []string) (map[string][]byte, error) {
 	if len(deletedFiles) == 0 {
 		return nil, nil
 	}
 
-	reader := git.GitCommitContentReader(repoPath, baseRef)
+	reader, err := git.BatchCommitContentReader(ctx, repoPath, baseRef, deletedFiles)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read deleted files from %s: %w", baseRef, err)
+	}
 	content := make(map[string][]byte, len(deletedFiles))
 	for _, absPath := range deletedFiles {
 		bytes, err := reader(absPath)

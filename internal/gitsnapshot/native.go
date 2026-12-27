@@ -1,6 +1,6 @@
-//go:build gitprobe && libgit2probe
+//go:build libgit2probe && cgo
 
-package gitprobe
+package gitsnapshot
 
 /*
 #cgo pkg-config: --static libgit2
@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"unsafe"
 )
+
+const nativeAvailable = true
 
 func readNative(ctx context.Context, repo, revision string, paths []string) ([]Blob, error) {
 	// libgit2 stores error messages in thread-local state.

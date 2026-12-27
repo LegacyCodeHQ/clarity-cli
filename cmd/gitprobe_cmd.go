@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/LegacyCodeHQ/clarity/internal/gitprobe"
+	"github.com/LegacyCodeHQ/clarity/internal/gitsnapshot"
 	"github.com/spf13/cobra"
 )
 
@@ -18,7 +18,7 @@ func init() {
 		Hidden: true,
 		Args:   cobra.MinimumNArgs(4),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			blobs, err := gitprobe.Read(cmd.Context(), args[0], args[1], args[2], args[3:])
+			blobs, err := gitsnapshot.Read(cmd.Context(), args[0], args[1], args[2], args[3:])
 			if err != nil {
 				return err
 			}

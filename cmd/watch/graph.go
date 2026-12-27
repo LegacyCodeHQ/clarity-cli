@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -603,15 +604,15 @@ func loadDeletedFileContent(worktreePath string, deletedFiles []string) (map[str
 		return nil, fmt.Errorf("failed to get repository root: %w", err)
 	}
 
+	reader, err := git.BatchCommitContentReader(context.Background(), repoRoot, "HEAD", deletedFiles)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read deleted files from HEAD: %w", err)
+	}
 	content := make(map[string][]byte, len(deletedFiles))
 	for _, absPath := range deletedFiles {
-		relPath, err := filepath.Rel(repoRoot, absPath)
+		bytes, err := reader(absPath)
 		if err != nil {
-			return nil, fmt.Errorf("failed to resolve deleted file %s relative to repository root: %w", absPath, err)
-		}
-		bytes, err := git.GetFileContentFromCommit(worktreePath, "HEAD", relPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read deleted file %s from HEAD: %w", relPath, err)
+			return nil, fmt.Errorf("failed to read deleted file %s from HEAD: %w", absPath, err)
 		}
 		content[absPath] = bytes
 	}

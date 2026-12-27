@@ -1,6 +1,7 @@
 package show
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -25,11 +26,11 @@ func newSnapshotResolver(repoPath, commit string) *snapshotResolver {
 	return &snapshotResolver{repoPath: repoPath, commit: commit}
 }
 
-func (r *snapshotResolver) ContentReader() vcs.ContentReader {
+func (r *snapshotResolver) ContentReader(ctx context.Context, files []string) (vcs.ContentReader, error) {
 	if r.commit != "" {
-		return git.GitCommitContentReader(r.repoPath, r.commit)
+		return git.BatchCommitContentReader(ctx, r.repoPath, r.commit, files)
 	}
-	return vcs.FilesystemContentReader()
+	return vcs.FilesystemContentReader(), nil
 }
 
 func (r *snapshotResolver) TreeFiles() ([]string, error) {

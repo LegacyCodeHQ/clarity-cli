@@ -30,9 +30,10 @@ func getRelativePath(absPath, repoPath string) string {
 
 	// Normalize symlinks for temp directories like /var -> /private/var.
 	resolvedRepoPath := resolveSymlinks(absRepoPath)
-	resolvedAbsPath := resolveSymlinks(absPath)
-	if relPath, err := filepath.Rel(resolvedRepoPath, resolvedAbsPath); err == nil {
-		return relPath
+	if resolvedAbsPath, err := filepath.EvalSymlinks(absPath); err == nil {
+		if relPath, err := filepath.Rel(resolvedRepoPath, resolvedAbsPath); err == nil {
+			return relPath
+		}
 	}
 
 	// Get path relative to repository root
