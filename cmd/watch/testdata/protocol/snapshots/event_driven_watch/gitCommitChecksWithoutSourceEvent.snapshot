@@ -1,0 +1,3 @@
+test gitCommitChecksWithoutSourceEvent
+  observe([mainStage, quiet, checkDone, mainCommit, quiet, checkDone])
+  returns (now = 6, main = (membership = watching, observed = (source = original, branch = mainBranch, commit = afterCommit, index = cleanIndex), pending = none, checks = 2, fallback = 25), linked = (membership = watching, observed = (source = original, branch = mainBranch, commit = beforeCommit, index = cleanIndex), pending = none, checks = 0, fallback = 50), runner = idle)

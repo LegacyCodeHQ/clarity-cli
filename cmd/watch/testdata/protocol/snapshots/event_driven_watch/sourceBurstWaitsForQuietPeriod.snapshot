@@ -1,0 +1,3 @@
+test sourceBurstWaitsForQuietPeriod
+  observe([mainSourceEdit, tick, mainRewrite, tick, tick])
+  returns (now = 3, main = (membership = watching, observed = (source = original, branch = mainBranch, commit = beforeCommit, index = cleanIndex), pending = debounce, checks = 0, fallback = 25), linked = (membership = watching, observed = (source = original, branch = mainBranch, commit = beforeCommit, index = cleanIndex), pending = none, checks = 0, fallback = 50), runner = idle)

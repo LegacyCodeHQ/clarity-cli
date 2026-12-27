@@ -1,0 +1,3 @@
+test removedWorktreeStopsReceivingFallbackChecks
+  observe([removeLinked, halfFallback, checkDone, halfFallback])
+  returns (now = 50, main = (membership = watching, observed = (source = original, branch = mainBranch, commit = beforeCommit, index = cleanIndex), pending = none, checks = 1, fallback = 75), linked = (membership = removed, observed = (source = original, branch = mainBranch, commit = beforeCommit, index = cleanIndex), pending = none, checks = 0, fallback = 50), runner = idle)

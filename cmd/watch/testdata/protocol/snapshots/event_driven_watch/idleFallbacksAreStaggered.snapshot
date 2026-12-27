@@ -1,0 +1,3 @@
+test idleFallbacksAreStaggered
+  observe([halfFallback, checkDone, halfFallback, checkDone])
+  returns (now = 50, main = (membership = watching, observed = (source = original, branch = mainBranch, commit = beforeCommit, index = cleanIndex), pending = none, checks = 1, fallback = 75), linked = (membership = watching, observed = (source = original, branch = mainBranch, commit = beforeCommit, index = cleanIndex), pending = none, checks = 1, fallback = 100), runner = idle)

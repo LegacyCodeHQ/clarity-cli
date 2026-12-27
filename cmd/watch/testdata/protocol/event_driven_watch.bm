@@ -1,0 +1,181 @@
+type Clock: int
+op Clock: +, >=, <=
+type Count: int
+op Count: +
+type Source: original | edited | rewritten
+type Branch: mainBranch | topicBranch
+type Commit: beforeCommit | afterCommit
+type Index: cleanIndex | stagedEdit
+type Snapshot: (source: Source, branch: Branch, commit: Commit, index: Index)
+type Pending: none | debounce | urgent
+op Pending: ==, !=
+type Membership: watching | removed
+op Membership: ==
+type Worktree: (membership: Membership, disk: Snapshot, observed: Snapshot, pending: Pending, due: Clock, fallback: Clock, checks: Count)
+type Runner: idle | checkingMain | checkingLinked
+type Event: mainSourceEdit | mainRewrite | mainSilentRewrite | mainStage | mainSwitch | mainCommit | linkedSourceEdit | removeLinked | mainOverflow | tick | quiet | halfFallback | checkDone | checkFailed
+type Trace: list<Event>
+type State: (now: Clock, main: Worktree, linked: Worktree, runner: Runner, sampled: Snapshot)
+type WorktreeView: (membership: Membership, observed: Snapshot, pending: Pending, checks: Count, fallback: Clock)
+type View: (now: Clock, main: WorktreeView, linked: WorktreeView, runner: Runner)
+
+let debounceDelay: Clock = 3
+let fallbackInterval: Clock = 50
+let seed: Snapshot = (source = original, branch = mainBranch, commit = beforeCommit, index = cleanIndex)
+let mainInitial: Worktree = (membership = watching, disk = seed, observed = seed, pending = none, due = 0, fallback = 25, checks = 0)
+let linkedInitial: Worktree = (mainInitial with fallback = 50)
+let initial: State = (now = 0, main = mainInitial, linked = linkedInitial, runner = idle, sampled = seed)
+
+fn queueEvent(tree: Worktree, now: Clock): Worktree {
+  return if tree.pending == urgent or tree.membership == removed {
+    tree
+  } else {
+    (tree with pending = debounce, due = now + debounceDelay)
+  }
+}
+
+fn queueOverflow(tree: Worktree, now: Clock): Worktree {
+  return if tree.pending == urgent {
+    tree
+  } else {
+    (tree with pending = urgent, due = now)
+  }
+}
+
+fn queueFallback(tree: Worktree, now: Clock): Worktree {
+  return if tree.membership == watching and now >= tree.fallback {
+    let next: Worktree = (tree with fallback = tree.fallback + fallbackInterval)
+    queueOverflow(next, tree.fallback)
+  } else {
+    tree
+  }
+}
+
+fn begin(tree: Worktree): Worktree {
+  return (tree with pending = none, checks = tree.checks + 1)
+}
+
+fn dispatch(state: State): State {
+  return match state.runner {
+    checkingMain => state
+    checkingLinked => state
+    idle => if state.main.pending != none and state.now >= state.main.due {
+      if state.linked.pending != none and state.now >= state.linked.due and state.linked.due <= state.main.due {
+        (state with linked = begin(state.linked), runner = checkingLinked, sampled = state.linked.disk)
+      } else {
+        (state with main = begin(state.main), runner = checkingMain, sampled = state.main.disk)
+      }
+    } else if state.linked.pending != none and state.now >= state.linked.due {
+      (state with linked = begin(state.linked), runner = checkingLinked, sampled = state.linked.disk)
+    } else {
+      state
+    }
+  }
+}
+
+fn advance(state: State, elapsed: Clock): State {
+  let now: Clock = state.now + elapsed
+  return (state with now = now, main = queueFallback(state.main, now), linked = queueFallback(state.linked, now))
+}
+
+fn finish(state: State): State {
+  return match state.runner {
+    idle => state
+    checkingMain => (state with main = (state.main with observed = state.sampled), runner = idle)
+    checkingLinked => match state.linked.membership {
+      watching => (state with linked = (state.linked with observed = state.sampled), runner = idle)
+      removed => (state with runner = idle)
+    }
+  }
+}
+
+fn view(tree: Worktree): WorktreeView {
+  return (membership = tree.membership, observed = tree.observed, pending = tree.pending, checks = tree.checks, fallback = tree.fallback)
+}
+
+entry fn observe(trace: Trace): View {
+  let final: State = for event in trace with state = initial {
+    let next: State = match event {
+      mainSourceEdit => (state with main = queueEvent((state.main with disk = (state.main.disk with source = edited)), state.now))
+      mainRewrite => (state with main = queueEvent((state.main with disk = (state.main.disk with source = rewritten)), state.now))
+      mainSilentRewrite => (state with main = (state.main with disk = (state.main.disk with source = rewritten)))
+      mainStage => (state with main = queueEvent((state.main with disk = (state.main.disk with index = stagedEdit)), state.now))
+      mainSwitch => (state with main = queueEvent((state.main with disk = (state.main.disk with branch = topicBranch)), state.now))
+      mainCommit => (state with main = queueEvent((state.main with disk = (state.main.disk with commit = afterCommit, index = cleanIndex)), state.now))
+      linkedSourceEdit => (state with linked = queueEvent((state.linked with disk = (state.linked.disk with source = edited)), state.now))
+      removeLinked => (state with linked = (state.linked with membership = removed, pending = none))
+      mainOverflow => (state with main = queueOverflow(state.main, state.now))
+      tick => advance(state, 1)
+      quiet => advance(state, debounceDelay)
+      halfFallback => advance(state, 25)
+      checkDone => finish(state)
+      checkFailed => (state with runner = idle)
+    }
+    dispatch(next)
+  }
+  return (now = final.now, main = view(final.main), linked = view(final.linked), runner = final.runner)
+}
+
+test idleWorktreesDoNotCheckOnEachShortTick {
+  observe([tick, tick, quiet])
+}
+
+test idleFallbacksAreStaggered {
+  observe([halfFallback, checkDone, halfFallback, checkDone])
+}
+
+test burstChecksPreserveTheFallbackOffsets {
+  observe([mainSourceEdit, linkedSourceEdit, quiet, checkDone, checkDone])
+}
+
+test sourceBurstWaitsForQuietPeriod {
+  observe([mainSourceEdit, tick, mainRewrite, tick, tick])
+}
+
+test sourceBurstChecksOnceWithNewestBytes {
+  observe([mainSourceEdit, tick, mainRewrite, quiet, checkDone])
+}
+
+test gitIndexChangeChecksWithoutSourceEvent {
+  observe([mainStage, quiet, checkDone])
+}
+
+test gitBranchSwitchChecksWithoutSourceEvent {
+  observe([mainSwitch, quiet, checkDone])
+}
+
+test gitCommitChecksWithoutSourceEvent {
+  observe([mainStage, quiet, checkDone, mainCommit, quiet, checkDone])
+}
+
+test silentRewriteWaitsForFallback {
+  observe([mainSourceEdit, quiet, checkDone, mainSilentRewrite, quiet, tick])
+}
+
+test fallbackFindsASilentRewrite {
+  observe([mainSourceEdit, quiet, checkDone, mainSilentRewrite, halfFallback, checkDone])
+}
+
+test overflowStartsACheckWithoutWaitingForDebounce {
+  observe([mainSilentRewrite, mainOverflow])
+}
+
+test overflowKeepsUrgencyWhileAnotherWorktreeIsChecking {
+  observe([linkedSourceEdit, quiet, mainSilentRewrite, mainOverflow, mainSourceEdit, checkDone, checkDone])
+}
+
+test checkSerializesWorktreesAndKeepsNewerEdits {
+  observe([mainSourceEdit, quiet, linkedSourceEdit, tick, mainRewrite, quiet, checkDone, checkDone, checkDone])
+}
+
+test failedCheckRetriesAtFallback {
+  observe([mainSourceEdit, quiet, checkFailed, halfFallback, checkDone])
+}
+
+test removedWorktreeIgnoresLateCheckResult {
+  observe([linkedSourceEdit, quiet, removeLinked, checkDone])
+}
+
+test removedWorktreeStopsReceivingFallbackChecks {
+  observe([removeLinked, halfFallback, checkDone, halfFallback])
+}

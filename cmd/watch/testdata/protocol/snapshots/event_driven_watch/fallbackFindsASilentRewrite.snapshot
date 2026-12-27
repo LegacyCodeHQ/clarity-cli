@@ -1,0 +1,3 @@
+test fallbackFindsASilentRewrite
+  observe([mainSourceEdit, quiet, checkDone, mainSilentRewrite, halfFallback, checkDone])
+  returns (now = 28, main = (membership = watching, observed = (source = rewritten, branch = mainBranch, commit = beforeCommit, index = cleanIndex), pending = none, checks = 2, fallback = 75), linked = (membership = watching, observed = (source = original, branch = mainBranch, commit = beforeCommit, index = cleanIndex), pending = none, checks = 0, fallback = 50), runner = idle)
