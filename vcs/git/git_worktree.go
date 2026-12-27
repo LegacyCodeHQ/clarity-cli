@@ -27,6 +27,8 @@ type Worktree struct {
 	// WorktreeKindLinked otherwise. Per git's `worktree list --porcelain`
 	// contract, the main worktree is always first.
 	Kind WorktreeKind
+	// Prunable indicates Git considers the worktree registration stale.
+	Prunable bool
 }
 
 // GetGitDir returns the absolute path to the git directory for `path`.
@@ -93,8 +95,8 @@ func ListWorktrees(path string) ([]Worktree, error) {
 
 // parseWorktreePorcelain parses the output of `git worktree list --porcelain`.
 // Stanzas are separated by blank lines. Each stanza begins with `worktree <path>`,
-// optionally followed by `HEAD <sha>` and either `branch <ref>`, `detached`, or
-// `bare`. The first stanza describes the main worktree.
+// followed by attributes such as `HEAD <sha>`, `branch <ref>`, and
+// `prunable <reason>`. The first stanza describes the main worktree.
 func parseWorktreePorcelain(out string) []Worktree {
 	var (
 		result   []Worktree
@@ -129,6 +131,8 @@ func parseWorktreePorcelain(out string) []Worktree {
 			current.Head = value
 		case "branch":
 			current.Branch = value
+		case "prunable":
+			current.Prunable = true
 		case "detached", "bare", "locked":
 			// no-op for our purposes
 		}

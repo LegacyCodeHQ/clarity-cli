@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -60,7 +61,7 @@ func planInitialWorktrees(cwd string) ([]protocol.WorktreeDescriptor, error) {
 		if w.Kind == git.WorktreeKindMain {
 			continue
 		}
-		if !pathExists(w.Path) {
+		if !worktreeCheckoutPresent(w) {
 			continue
 		}
 		desc, err := descriptorForLinked(w)
@@ -71,6 +72,19 @@ func planInitialWorktrees(cwd string) ([]protocol.WorktreeDescriptor, error) {
 		descriptors = append(descriptors, desc)
 	}
 	return descriptors, nil
+}
+
+func worktreeCheckoutPresent(w git.Worktree) bool {
+	if !pathExists(w.Path) {
+		return false
+	}
+	if w.Kind == git.WorktreeKindLinked && w.Prunable {
+		// Git can keep the registry entry after cleanup removes only the
+		// checkout's .git pointer. Treat that checkout as removed.
+		_, err := os.Lstat(filepath.Join(w.Path, ".git"))
+		return !isMissingPath(err)
+	}
+	return true
 }
 
 func descriptorForMain(path, branch string) protocol.WorktreeDescriptor {
@@ -348,7 +362,7 @@ func (s *supervisor) reconcileWorktrees(ctx context.Context) {
 	paths := make([]string, 0, len(worktrees))
 	complete := true
 	for _, w := range worktrees {
-		if !pathExists(w.Path) {
+		if !worktreeCheckoutPresent(w) {
 			continue
 		}
 		paths = append(paths, w.Path)
