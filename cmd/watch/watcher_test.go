@@ -8,7 +8,88 @@ import (
 	"testing"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/stretchr/testify/require"
 )
+
+func TestAddWatchDirsLeavesNestedLinkedWorktreeToItsOwnWatcher(t *testing.T) {
+	root := t.TempDir()
+	initGitRepo(t, root)
+	sourceDir := filepath.Join(root, "src")
+	require.NoError(t, os.Mkdir(sourceDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "entry.ts"), []byte("export {};\n"), 0o644))
+	runGit(t, root, "add", "src")
+	runGit(t, root, "commit", "-m", "seed source")
+	linked := filepath.Join(root, "checkouts", "feature")
+	runGit(t, root, "worktree", "add", "-b", "feature", linked)
+	linkedSource := filepath.Join(linked, "src")
+
+	scan := func(path string) []string {
+		t.Helper()
+		var added []string
+		require.NoError(t, addWatchDirsWithAdder(path, func(dir string) error {
+			added = append(added, dir)
+			return nil
+		}))
+		return added
+	}
+	mainWatches := scan(root)
+	require.Contains(t, mainWatches, sourceDir)
+	require.NotContains(t, mainWatches, linked)
+	require.NotContains(t, mainWatches, linkedSource)
+
+	linkedWatches := scan(linked)
+	require.Contains(t, linkedWatches, linked)
+	require.Contains(t, linkedWatches, linkedSource)
+}
+
+func TestWatchOwnershipTransfersAnExistingNestedDirectory(t *testing.T) {
+	root := t.TempDir()
+	initGitRepo(t, root)
+	linked := filepath.Join(root, "checkouts", "feature")
+	linkedSource := filepath.Join(linked, "src")
+	sibling := filepath.Join(root, "checkouts", "feature-extra")
+	require.NoError(t, os.MkdirAll(linkedSource, 0o755))
+	require.NoError(t, os.MkdirAll(sibling, 0o755))
+
+	mainWatcher, err := fsnotify.NewWatcher()
+	require.NoError(t, err)
+	defer mainWatcher.Close()
+	var ownership watchOwnership
+	ownership.update([]string{root})
+	add := ownership.track(mainWatcher, root)
+	defer ownership.untrack(mainWatcher)
+	require.NoError(t, walkWatchDirs(root, add))
+	require.Contains(t, mainWatcher.WatchList(), linkedSource)
+
+	// Write Git's linked checkout into the directory the parent already
+	// watches, then transfer ownership as the supervisor would.
+	require.NoError(t, os.Remove(linkedSource))
+	runGit(t, root, "worktree", "add", "-b", "feature", linked)
+	require.NoError(t, os.Mkdir(linkedSource, 0o755))
+	require.NoError(t, add(linkedSource))
+	ownership.update([]string{root, linked})
+	require.NotContains(t, mainWatcher.WatchList(), linked)
+	require.NotContains(t, mainWatcher.WatchList(), linkedSource)
+	require.Contains(t, mainWatcher.WatchList(), sibling)
+
+	require.NoError(t, walkWatchDirs(root, add))
+	require.NoError(t, addIfDirectory(add, linkedSource))
+	require.NotContains(t, mainWatcher.WatchList(), linkedSource)
+
+	linkedWatcher, err := fsnotify.NewWatcher()
+	require.NoError(t, err)
+	defer linkedWatcher.Close()
+	require.NoError(t, walkWatchDirs(linked, ownership.track(linkedWatcher, linked)))
+	defer ownership.untrack(linkedWatcher)
+	require.Contains(t, linkedWatcher.WatchList(), linkedSource)
+
+	ownership.untrack(linkedWatcher)
+	require.NoError(t, linkedWatcher.Close())
+	runGit(t, root, "worktree", "remove", "--force", linked)
+	require.NoError(t, os.MkdirAll(linkedSource, 0o755))
+	ownership.update([]string{root})
+	require.Contains(t, mainWatcher.WatchList(), linkedSource)
+}
 
 func TestAddWatchDirsIgnoresMissingPaths(t *testing.T) {
 	if runtime.GOOS == "windows" {

@@ -20,21 +20,28 @@ import (
 const debounceInterval = 300 * time.Millisecond
 const gitStatePollInterval = 500 * time.Millisecond
 
-func watchAndRebuild(ctx context.Context, worktreeID, worktreePath string, opts *watchOptions, b *broker, formatter formatters.Formatter, seedRetry <-chan struct{}) error {
+func watchAndRebuild(ctx context.Context, worktreeID, worktreePath string, opts *watchOptions, b *broker, formatter formatters.Formatter, seedRetry <-chan struct{}, ownership *watchOwnership) error {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return fmt.Errorf("failed to create file watcher: %w", err)
 	}
 	defer watcher.Close()
 
-	if err := addWatchDirs(watcher, worktreePath); err != nil {
+	add := watcher.Add
+	scan := addWatchDirsWithAdder
+	if ownership != nil {
+		add = ownership.track(watcher, worktreePath)
+		defer ownership.untrack(watcher)
+		scan = walkWatchDirs
+	}
+	if err := scan(worktreePath, add); err != nil {
 		return fmt.Errorf("failed to watch directories: %w", err)
 	}
 
 	return runWatchLoop(ctx, worktreeID, worktreePath, opts, b, formatter, watchNotifications{
 		events:    watcher.Events,
 		errors:    watcher.Errors,
-		add:       watcher.Add,
+		add:       add,
 		seedRetry: seedRetry,
 		matchesWorktree: func() bool {
 			return currentWorktreeMatches(worktreePath, worktreeID)
@@ -233,7 +240,7 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 			debounceTimer = nil
 			if restoreWatches {
 				restoreWatches = false
-				if err := addWatchDirsWithAdder(worktreePath, notifications.add); err != nil && !isMissingPath(err) {
+				if err := walkWatchDirs(worktreePath, notifications.add); err != nil && !isMissingPath(err) {
 					fmt.Fprintf(os.Stderr, "failed to restore directory watches: %v\n", err)
 				}
 			}
@@ -391,91 +398,4 @@ func isRelevantChange(event fsnotify.Event) bool {
 	}
 	ext := filepath.Ext(event.Name)
 	return registry.IsSupportedLanguageExtension(ext)
-}
-
-func addWatchDirs(watcher *fsnotify.Watcher, root string) error {
-	return addWatchDirsWithAdder(root, watcher.Add)
-}
-
-type watchDirAdder func(path string) error
-
-func addWatchDirsWithAdder(root string, add watchDirAdder) error {
-	ignoredDirs, err := git.ListIgnoredDirectories(root)
-	if err != nil {
-		return fmt.Errorf("load Git ignored directories: %w", err)
-	}
-	ignored := make(map[string]bool, len(ignoredDirs))
-	for _, path := range ignoredDirs {
-		ignored[normalizeWatchPath(path)] = true
-	}
-
-	return filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			if isMissingPath(err) && path != root {
-				return nil
-			}
-			return err
-		}
-		isDir := d.IsDir()
-		if d.Type()&os.ModeSymlink != 0 {
-			info, err := os.Stat(path)
-			if err != nil {
-				if isMissingPath(err) {
-					return nil
-				}
-				return err
-			}
-			isDir = info.IsDir()
-		}
-		if isDir {
-			if skippedDirs[d.Name()] || ignored[normalizeWatchPath(path)] {
-				return filepath.SkipDir
-			}
-			if err := add(path); err != nil {
-				if isMissingPath(err) {
-					return nil
-				}
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func normalizeWatchPath(path string) string {
-	resolved, err := filepath.EvalSymlinks(path)
-	if err == nil {
-		return filepath.Clean(resolved)
-	}
-	absolute, err := filepath.Abs(path)
-	if err == nil {
-		return filepath.Clean(absolute)
-	}
-	return filepath.Clean(path)
-}
-
-func isMissingPath(err error) bool {
-	return os.IsNotExist(err) || errors.Is(err, fs.ErrNotExist)
-}
-
-// pathExists reports whether a filesystem path is currently present. A watcher
-// uses it to detect that its worktree directory was removed so it can tear
-// itself down instead of polling git against a dead path.
-func pathExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
-}
-
-func addIfDirectory(add watchDirAdder, path string) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		if isMissingPath(err) {
-			return nil
-		}
-		return err
-	}
-	if info.IsDir() {
-		return addWatchDirsWithAdder(path, add)
-	}
-	return nil
 }

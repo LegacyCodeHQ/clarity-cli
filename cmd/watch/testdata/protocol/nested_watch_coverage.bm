@@ -5,17 +5,13 @@ op Registration: ==
 type Count: int
 op Count: +, *, ==
 type Coverage: uncovered | singleOwner | duplicateOwners
-type Operation: placeNested | placeIgnoredNested | placeSibling | scanMain | reconcile | removeLinked
+type Operation: placeNested | placeIgnoredNested | placeSibling | scanMain | directoryCreated | reconcile | removeLinked
 type Operations: list<Operation>
 type State: (layout: Layout, main: Registration, linked: Registration)
 type View: (main: Registration, linked: Registration, owners: Count, sourceDescriptors: Count, coverage: Coverage)
 
 let initial: State = (layout = noCheckout, main = unregistered, linked = unregistered)
 let sampleSourceFiles: Count = 24
-
-fn scanMainTree(layout: Layout): Registration {
-  return if layout == nested { registered } else { unregistered }
-}
 
 fn reconcileLinkedTree(layout: Layout): Registration {
   return if layout == noCheckout { unregistered } else { registered }
@@ -31,8 +27,13 @@ entry fn observe(operations: Operations): View {
       placeNested => (state with layout = nested)
       placeIgnoredNested => (state with layout = nestedIgnored)
       placeSibling => (state with layout = sibling)
-      scanMain => (state with main = scanMainTree(state.layout))
-      reconcile => (state with linked = reconcileLinkedTree(state.layout))
+      scanMain => (state with main = unregistered)
+      directoryCreated => if state.layout == nested and state.linked == unregistered {
+        (state with main = registered)
+      } else {
+        state
+      }
+      reconcile => (state with main = unregistered, linked = reconcileLinkedTree(state.layout))
       removeLinked => initial
     }
   }
@@ -47,7 +48,7 @@ entry fn observe(operations: Operations): View {
   return (main = state.main, linked = state.linked, owners = owners, sourceDescriptors = owners * sampleSourceFiles, coverage = coverage)
 }
 
-test nestedCheckoutIsWatchedTwiceAtStartup {
+test nestedCheckoutHasOneOwnerAtStartup {
   observe([placeNested, scanMain, reconcile])
 }
 
@@ -55,8 +56,12 @@ test linkedWatcherCanStartBeforeTheParentScans {
   observe([scanMain, placeNested, reconcile])
 }
 
-test scanningAnAddedNestedCheckoutDuplicatesCoverage {
-  observe([scanMain, placeNested, reconcile, scanMain])
+test reconcileTransfersExistingParentWatches {
+  observe([scanMain, placeNested, directoryCreated, reconcile])
+}
+
+test scanningAnAddedNestedCheckoutKeepsOneOwner {
+  observe([scanMain, placeNested, directoryCreated, reconcile, scanMain, directoryCreated])
 }
 
 test siblingCheckoutHasOneOwner {

@@ -130,6 +130,11 @@ func runSupervisor(ctx context.Context, cwd string, opts *watchOptions, b *broke
 		rootPath:  descriptors[0].Path,
 		watchers:  make(map[string]*worktreeWatch),
 	}
+	paths := make([]string, 0, len(descriptors))
+	for _, desc := range descriptors {
+		paths = append(paths, desc.Path)
+	}
+	sup.ownership.update(paths)
 
 	// Install the meta-watcher BEFORE spawning initial watchers so a
 	// `git worktree add` racing with startup is never missed.
@@ -184,6 +189,7 @@ type supervisor struct {
 	commonDir string
 	rootPath  string
 	watch     worktreeWatcher
+	ownership watchOwnership
 
 	mu       sync.Mutex
 	watchers map[string]*worktreeWatch // nil for a known worktree whose watcher exited
@@ -213,7 +219,9 @@ func (s *supervisor) spawnWatcher(parent context.Context, desc protocol.Worktree
 	}
 	watch := s.watch
 	if watch == nil {
-		watch = watchAndRebuild
+		watch = func(ctx context.Context, id, path string, opts *watchOptions, b *broker, formatter formatters.Formatter, seedRetry <-chan struct{}) error {
+			return watchAndRebuild(ctx, id, path, opts, b, formatter, seedRetry, &s.ownership)
+		}
 	}
 	// The seed can fail before the watcher starts processing notifications.
 	seedRetry := make(chan struct{}, 1)
@@ -368,11 +376,13 @@ func (s *supervisor) reconcileWorktrees(ctx context.Context) {
 
 	seen := make(map[string]bool)
 	descriptors := make([]protocol.WorktreeDescriptor, 0, len(worktrees))
+	paths := make([]string, 0, len(worktrees))
 	complete := true
 	for _, w := range worktrees {
 		if !pathExists(w.Path) {
 			continue
 		}
+		paths = append(paths, w.Path)
 		if w.Kind == git.WorktreeKindMain {
 			descriptors = append(descriptors, descriptorForMain(w.Path, w.Branch))
 			continue
@@ -392,6 +402,7 @@ func (s *supervisor) reconcileWorktrees(ctx context.Context) {
 			s.finishWatcher(worktreeID)
 		}
 	}
+	s.ownership.update(paths)
 	for _, desc := range descriptors {
 		s.spawnWatcher(ctx, desc)
 	}

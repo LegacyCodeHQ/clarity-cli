@@ -1,3 +1,0 @@
-test scanningAnAddedNestedCheckoutDuplicatesCoverage
-  observe([scanMain, placeNested, reconcile, scanMain])
-  returns (main = registered, linked = registered, owners = 2, sourceDescriptors = 48, coverage = duplicateOwners)
