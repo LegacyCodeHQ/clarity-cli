@@ -63,13 +63,14 @@ resolvers still use the existing Git reader, and live working-tree files
 continue to come from disk. Stage-zero reads remain available through the
 benchmark probe.
 
-Matching runs are quiet. Differences and libgit2 errors print to stderr with
-the commit ID, path count, and a link to report the issue. A difference also
-shows counts by category and the first differing repository-relative path.
-Diagnostics include no file contents. Review paths and native error details
-before posting a report. Git without `cat-file -Z` support uses the existing Git
-reader. Setting the variable on a build without libgit2, or with an older Git
-that cannot batch, prints a warning when a batch is attempted.
+Matching runs are quiet. Warnings on stderr ask users to share only the warning
+line in an issue. Mismatch warnings show counts by category. For a libgit2
+failure, Clarity reports the operation and numeric code when available. These
+warnings omit commit IDs, paths, file contents, and raw libgit2 messages.
+
+Git without `cat-file -Z` support uses the existing Git reader. Setting the
+variable on a build without libgit2, or with an older Git that cannot batch,
+prints a warning when a batch is attempted.
 
 ## Measurements
 

@@ -112,9 +112,26 @@ func TestCommitComparisonReportsRealMismatch(t *testing.T) {
 	require.False(t, compared[2].Present)
 	require.Contains(t, console.String(), "presence_mismatches=1")
 	require.Contains(t, console.String(), "content_mismatches=1")
-	require.Contains(t, console.String(), "Please report")
-	require.NotContains(t, console.String(), "replacement bytes")
-	require.NotContains(t, console.String(), "original bytes")
+	require.Contains(t, console.String(), "Please share this warning")
+	assertPrivateDetailsOmitted := func() {
+		t.Helper()
+		for _, private := range []string{repo, original, replacement, "app.ts", "extra.ts", "missing.ts", "replacement bytes", "original bytes"} {
+			require.NotContains(t, console.String(), private)
+		}
+	}
+	assertPrivateDetailsOmitted()
+
+	console.Reset()
+	// A loose object missing from the original history can still be read by
+	// Git through the replacement ref. libgit2 cannot resolve that object.
+	require.NoError(t, os.Remove(filepath.Join(repo, ".git", "objects", original[:2], original[2:])))
+	failedShadow, err := ReadCommitBlobs(t.Context(), repo, original, paths)
+	require.NoError(t, err)
+	require.Equal(t, uncompared, failedShadow)
+	require.Contains(t, console.String(), "native_operation=resolve_commit")
+	require.Contains(t, console.String(), "native_code=-3")
+	require.Contains(t, console.String(), "Please share this warning")
+	assertPrivateDetailsOmitted()
 }
 
 func runGit(t *testing.T, dir string, args ...string) string {

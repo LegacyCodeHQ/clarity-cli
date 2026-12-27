@@ -23,39 +23,39 @@ func readNative(ctx context.Context, repo, revision string, paths []string) ([]B
 	// libgit2 stores error messages in thread-local state.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if C.git_libgit2_init() < 0 {
-		return nil, nativeError("initialize libgit2")
+	if code := C.git_libgit2_init(); code < 0 {
+		return nil, nativeError("initialize", code)
 	}
 	defer C.git_libgit2_shutdown()
 
 	location := C.CString(repo)
 	defer C.free(unsafe.Pointer(location))
 	var repository *C.git_repository
-	if C.git_repository_open(&repository, location) < 0 {
-		return nil, nativeError("open repository")
+	if code := C.git_repository_open(&repository, location); code < 0 {
+		return nil, nativeError("open_repository", code)
 	}
 	defer C.git_repository_free(repository)
 
 	var index *C.git_index
 	var tree *C.git_object
 	if revision == Index {
-		if C.git_repository_index(&index, repository) < 0 {
-			return nil, nativeError("open index")
+		if code := C.git_repository_index(&index, repository); code < 0 {
+			return nil, nativeError("open_index", code)
 		}
 		defer C.git_index_free(index)
 	} else {
 		ref := C.CString(revision)
 		defer C.free(unsafe.Pointer(ref))
 		var object *C.git_object
-		if C.git_revparse_single(&object, repository, ref) < 0 {
-			return nil, nativeError("resolve commit")
+		if code := C.git_revparse_single(&object, repository, ref); code < 0 {
+			return nil, nativeError("resolve_commit", code)
 		}
 		defer C.git_object_free(object)
 		if C.git_object_type(object) != C.GIT_OBJECT_COMMIT {
 			return nil, fmt.Errorf("%s is not a commit", revision)
 		}
-		if C.git_object_peel(&tree, object, C.GIT_OBJECT_TREE) < 0 {
-			return nil, nativeError("open commit tree")
+		if code := C.git_object_peel(&tree, object, C.GIT_OBJECT_TREE); code < 0 {
+			return nil, nativeError("open_commit_tree", code)
 		}
 		defer C.git_object_free(tree)
 	}
@@ -95,7 +95,7 @@ func nativeBlob(repo *C.git_repository, index *C.git_index, tree *C.git_object, 
 		case code == C.GIT_ENOTFOUND:
 			return Blob{}, nil
 		case code < 0:
-			return Blob{}, nativeError("look up tree path")
+			return Blob{}, nativeError("lookup_tree_path", code)
 		}
 		defer C.git_tree_entry_free(entry)
 		if C.git_tree_entry_type(entry) != C.GIT_OBJECT_BLOB {
@@ -105,8 +105,8 @@ func nativeBlob(repo *C.git_repository, index *C.git_index, tree *C.git_object, 
 	}
 
 	var blob *C.git_blob
-	if C.git_blob_lookup(&blob, repo, id) < 0 {
-		return Blob{}, nativeError("look up blob")
+	if code := C.git_blob_lookup(&blob, repo, id); code < 0 {
+		return Blob{}, nativeError("lookup_blob", code)
 	}
 	defer C.git_blob_free(blob)
 	size := C.git_blob_rawsize(blob)
@@ -116,9 +116,10 @@ func nativeBlob(repo *C.git_repository, index *C.git_index, tree *C.git_object, 
 	return Blob{Data: C.GoBytes(C.git_blob_rawcontent(blob), C.int(size)), Present: true}, nil
 }
 
-func nativeError(op string) error {
-	if e := C.git_error_last(); e != nil {
-		return fmt.Errorf("%s: %s", op, C.GoString(e.message))
+func nativeError(operation string, code C.int) error {
+	err := &nativeGitError{operation: operation, code: int(code)}
+	if last := C.git_error_last(); last != nil {
+		err.detail = C.GoString(last.message)
 	}
-	return fmt.Errorf("%s failed", op)
+	return err
 }

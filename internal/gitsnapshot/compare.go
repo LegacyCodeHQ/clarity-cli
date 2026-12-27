@@ -9,7 +9,7 @@ import (
 	"sync"
 )
 
-const reportGitComparison = "Please report this diagnostic at https://github.com/LegacyCodeHQ/clarity-cli/issues"
+const reportGitComparison = "Please share this warning at https://github.com/LegacyCodeHQ/clarity-cli/issues"
 
 var (
 	warnNativeUnavailable sync.Once
@@ -39,35 +39,35 @@ func ReadCommitBlobs(ctx context.Context, repo, commit string, paths []string) (
 	}
 
 	native, err := Read(ctx, "native", repo, commit, paths)
-	reportComparison(commit, paths, primary, native, err)
+	reportComparison(primary, native, err)
 	return primary, nil
 }
 
-func reportComparison(commit string, paths []string, primary, native []Blob, nativeErr error) {
+func reportComparison(primary, native []Blob, nativeErr error) {
 	if nativeErr != nil {
-		slog.Warn("Git snapshot comparison failed; using batched Git. "+reportGitComparison,
-			"commit", commit, "paths", len(paths), "error", nativeErr)
+		message := "libgit2 snapshot read failed; using batched Git. " + reportGitComparison
+		// Native error text can contain paths and object IDs. Only include
+		// the fixed operation name and numeric result from the native API.
+		var failure *nativeGitError
+		if errors.As(nativeErr, &failure) {
+			slog.Warn(message, "native_operation", failure.operation, "native_code", failure.code)
+		} else {
+			slog.Warn(message)
+		}
 		return
 	}
 
 	var presenceMismatches, contentMismatches int
-	var firstPath string
 	for i, blob := range primary {
 		switch {
 		case blob.Present != native[i].Present:
 			presenceMismatches++
 		case blob.Present && !bytes.Equal(blob.Data, native[i].Data):
 			contentMismatches++
-		default:
-			continue
-		}
-		if firstPath == "" {
-			firstPath = paths[i]
 		}
 	}
-	if firstPath != "" {
+	if presenceMismatches != 0 || contentMismatches != 0 {
 		slog.Warn("Git snapshot readers disagree; using batched Git. "+reportGitComparison,
-			"commit", commit, "paths", len(paths), "first_path", firstPath,
 			"presence_mismatches", presenceMismatches, "content_mismatches", contentMismatches)
 	}
 }
