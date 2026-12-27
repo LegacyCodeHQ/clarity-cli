@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"os"
 	"sync"
 )
 
@@ -18,9 +17,9 @@ var (
 
 // ReadCommitBlobs uses batched Git for an immutable commit. In comparison mode
 // libgit2 also reads the same paths, and differences are logged to the console.
-func ReadCommitBlobs(ctx context.Context, repo, commit string, paths []string) ([]Blob, error) {
+func ReadCommitBlobs(ctx context.Context, repo, commit string, paths []string, compareNativeGit bool) ([]Blob, error) {
 	primary, err := Read(ctx, "batch", repo, commit, paths)
-	if os.Getenv("CLARITY_GIT_COMPARE") != "1" {
+	if !compareNativeGit {
 		return primary, err
 	}
 	if errors.Is(err, ErrBatchUnsupported) {

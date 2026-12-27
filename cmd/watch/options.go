@@ -22,6 +22,8 @@ type watchOptions struct {
 	noStats      bool
 	noPhantom    bool
 	dbPath       string
+
+	compareNativeGit bool
 }
 
 func defaultWatchOptions() *watchOptions {

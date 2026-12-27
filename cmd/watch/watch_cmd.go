@@ -66,6 +66,8 @@ func NewCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.noPhantom, "no-phantom", false, "Suppress phantom test nodes (Rust files with #[cfg(test)] regions are rendered as a single node)")
 	cmd.Flags().StringVar(&opts.dbPath, "db-path", "", "Override the session-history database path (default: inside the repo's .git directory)")
 
+	cmd.Flags().BoolVar(&opts.compareNativeGit, "x-native-git", false, "Experimentally compare batched Git snapshot reads with libgit2")
+
 	return cmd
 }
 

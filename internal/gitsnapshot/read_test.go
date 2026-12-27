@@ -93,18 +93,16 @@ func TestCommitComparisonReportsRealMismatch(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(logger) })
 
 	paths := []string{"app.ts", "extra.ts", "missing.ts"}
-	t.Setenv("CLARITY_GIT_COMPARE", "")
-	uncompared, err := ReadCommitBlobs(t.Context(), repo, original, paths)
+	uncompared, err := ReadCommitBlobs(t.Context(), repo, original, paths, false)
 	require.NoError(t, err)
 	require.Empty(t, console.String())
 
-	t.Setenv("CLARITY_GIT_COMPARE", "1")
-	matching, err := ReadCommitBlobs(t.Context(), repo, replacement, paths)
+	matching, err := ReadCommitBlobs(t.Context(), repo, replacement, paths, true)
 	require.NoError(t, err)
 	require.Equal(t, uncompared, matching)
 	require.Empty(t, console.String())
 
-	compared, err := ReadCommitBlobs(t.Context(), repo, original, paths)
+	compared, err := ReadCommitBlobs(t.Context(), repo, original, paths, true)
 	require.NoError(t, err)
 	require.Equal(t, uncompared, compared)
 	require.Equal(t, "replacement bytes", string(compared[0].Data))
@@ -125,7 +123,7 @@ func TestCommitComparisonReportsRealMismatch(t *testing.T) {
 	// A loose object missing from the original history can still be read by
 	// Git through the replacement ref. libgit2 cannot resolve that object.
 	require.NoError(t, os.Remove(filepath.Join(repo, ".git", "objects", original[:2], original[2:])))
-	failedShadow, err := ReadCommitBlobs(t.Context(), repo, original, paths)
+	failedShadow, err := ReadCommitBlobs(t.Context(), repo, original, paths, true)
 	require.NoError(t, err)
 	require.Equal(t, uncompared, failedShadow)
 	require.Contains(t, console.String(), "native_operation=resolve_commit")

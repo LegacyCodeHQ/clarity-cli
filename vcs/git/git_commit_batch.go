@@ -14,7 +14,7 @@ import (
 
 // BatchCommitContentReader preloads the known files from a commit. Resolvers
 // can still read extra paths from the same commit as they discover them.
-func BatchCommitContentReader(ctx context.Context, repoPath, ref string, absPaths []string) (vcs.ContentReader, error) {
+func BatchCommitContentReader(ctx context.Context, repoPath, ref string, absPaths []string, compareNativeGit bool) (vcs.ContentReader, error) {
 	if len(absPaths) == 0 {
 		return GitCommitContentReader(repoPath, ref), nil
 	}
@@ -36,7 +36,7 @@ func BatchCommitContentReader(ctx context.Context, repoPath, ref string, absPath
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitCommandTimeout)
 	defer cancel()
-	blobs, err := gitsnapshot.ReadCommitBlobs(ctx, repoPath, commit, paths)
+	blobs, err := gitsnapshot.ReadCommitBlobs(ctx, repoPath, commit, paths, compareNativeGit)
 	if errors.Is(err, gitsnapshot.ErrBatchUnsupported) {
 		return legacy, nil
 	}

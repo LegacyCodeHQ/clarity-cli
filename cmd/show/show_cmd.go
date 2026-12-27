@@ -45,6 +45,8 @@ type graphOptions struct {
 	edgeLabels      bool
 	noStats         bool
 	noPhantom       bool
+
+	compareNativeGit bool
 }
 
 const (
@@ -123,6 +125,8 @@ func NewCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.noStats, "no-stats", false, "Skip file addition/deletion statistics for faster rendering")
 	cmd.Flags().BoolVar(&opts.noPhantom, "no-phantom", false, "Suppress phantom test nodes (Rust files with #[cfg(test)] regions are rendered as a single node)")
 
+	cmd.Flags().BoolVar(&opts.compareNativeGit, "x-native-git", false, "Experimentally compare batched Git snapshot reads with libgit2")
+
 	return cmd
 }
 
@@ -177,7 +181,7 @@ func runGraph(cmd *cobra.Command, opts *graphOptions) error {
 		}
 	}
 	if len(deletedFiles) > 0 {
-		deletedContent, err = loadDeletedFileContent(cmd.Context(), opts.repoPath, deletedBaseRef, deletedFiles)
+		deletedContent, err = loadDeletedFileContent(cmd.Context(), opts.repoPath, deletedBaseRef, deletedFiles, opts.compareNativeGit)
 		if err != nil {
 			return err
 		}
@@ -246,7 +250,7 @@ func runGraph(cmd *cobra.Command, opts *graphOptions) error {
 			}
 		}
 	}
-	contentReader, err := snapshot.ContentReader(cmd.Context(), batchFiles)
+	contentReader, err := snapshot.ContentReader(cmd.Context(), batchFiles, opts.compareNativeGit)
 	if err != nil {
 		return fmt.Errorf("failed to read commit snapshot: %w", err)
 	}
@@ -838,12 +842,12 @@ func collectCommitRenames(opts *graphOptions, fromCommit, toCommit string, isCom
 
 // loadDeletedFileContent reads each deleted file's content from baseRef so the
 // graph can still parse its dependencies and render it as a node.
-func loadDeletedFileContent(ctx context.Context, repoPath, baseRef string, deletedFiles []string) (map[string][]byte, error) {
+func loadDeletedFileContent(ctx context.Context, repoPath, baseRef string, deletedFiles []string, compareNativeGit bool) (map[string][]byte, error) {
 	if len(deletedFiles) == 0 {
 		return nil, nil
 	}
 
-	reader, err := git.BatchCommitContentReader(ctx, repoPath, baseRef, deletedFiles)
+	reader, err := git.BatchCommitContentReader(ctx, repoPath, baseRef, deletedFiles, compareNativeGit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read deleted files from %s: %w", baseRef, err)
 	}

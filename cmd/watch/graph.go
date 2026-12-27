@@ -42,7 +42,7 @@ func buildGraph(worktreePath string, opts *watchOptions, formatter formatters.Fo
 	if err != nil {
 		return "", fmt.Errorf("failed to get deleted uncommitted files: %w", err)
 	}
-	deletedContent, err := loadDeletedFileContent(worktreePath, deletedFiles)
+	deletedContent, err := loadDeletedFileContent(worktreePath, deletedFiles, opts.compareNativeGit)
 	if err != nil {
 		return "", err
 	}
@@ -55,7 +55,7 @@ func buildGraph(worktreePath string, opts *watchOptions, formatter formatters.Fo
 	if err != nil {
 		return "", fmt.Errorf("failed to get renamed uncommitted files: %w", err)
 	}
-	renameOldContent, err := loadDeletedFileContent(worktreePath, renameSources(gitRenames))
+	renameOldContent, err := loadDeletedFileContent(worktreePath, renameSources(gitRenames), opts.compareNativeGit)
 	if err != nil {
 		return "", err
 	}
@@ -594,7 +594,7 @@ func mergeContent(maps ...map[string][]byte) map[string][]byte {
 	return merged
 }
 
-func loadDeletedFileContent(worktreePath string, deletedFiles []string) (map[string][]byte, error) {
+func loadDeletedFileContent(worktreePath string, deletedFiles []string, compareNativeGit bool) (map[string][]byte, error) {
 	if len(deletedFiles) == 0 {
 		return nil, nil
 	}
@@ -604,7 +604,7 @@ func loadDeletedFileContent(worktreePath string, deletedFiles []string) (map[str
 		return nil, fmt.Errorf("failed to get repository root: %w", err)
 	}
 
-	reader, err := git.BatchCommitContentReader(context.Background(), repoRoot, "HEAD", deletedFiles)
+	reader, err := git.BatchCommitContentReader(context.Background(), repoRoot, "HEAD", deletedFiles, compareNativeGit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read deleted files from HEAD: %w", err)
 	}

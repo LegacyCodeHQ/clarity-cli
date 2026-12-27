@@ -26,9 +26,9 @@ func newSnapshotResolver(repoPath, commit string) *snapshotResolver {
 	return &snapshotResolver{repoPath: repoPath, commit: commit}
 }
 
-func (r *snapshotResolver) ContentReader(ctx context.Context, files []string) (vcs.ContentReader, error) {
+func (r *snapshotResolver) ContentReader(ctx context.Context, files []string, compareNativeGit bool) (vcs.ContentReader, error) {
 	if r.commit != "" {
-		return git.BatchCommitContentReader(ctx, r.repoPath, r.commit, files)
+		return git.BatchCommitContentReader(ctx, r.repoPath, r.commit, files, compareNativeGit)
 	}
 	return vcs.FilesystemContentReader(), nil
 }

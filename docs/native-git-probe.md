@@ -50,8 +50,8 @@ installation above and run `make build-web` first.
 
 ```sh
 CGO_ENABLED=1 go build -tags dev,libgit2probe -o ./clarity-native .
-CLARITY_GIT_COMPARE=1 ./clarity-native show -c HEAD
-CLARITY_GIT_COMPARE=1 ./clarity-native watch
+./clarity-native show --x-native-git -c HEAD
+./clarity-native watch --x-native-git
 ```
 
 Clarity uses batched Git for selected source files in commit graphs and for
@@ -68,8 +68,8 @@ line in an issue. Mismatch warnings show counts by category. For a libgit2
 failure, Clarity reports the operation and numeric code when available. These
 warnings omit commit IDs, paths, file contents, and raw libgit2 messages.
 
-Git without `cat-file -Z` support uses the existing Git reader. Setting the
-variable on a build without libgit2, or with an older Git that cannot batch,
+Git without `cat-file -Z` support uses the existing Git reader. Passing the
+flag to a build without libgit2, or with an older Git that cannot batch,
 prints a warning when a batch is attempted.
 
 ## Measurements

@@ -20,7 +20,7 @@ func TestBatchCommitContentReaderPinsRef(t *testing.T) {
 	gitCommit(t, repo, "initial snapshot")
 	app := filepath.Join(repo, "app.go")
 	missing := filepath.Join(repo, "later.go")
-	reader, err := BatchCommitContentReader(t.Context(), repo, "HEAD", []string{app, missing})
+	reader, err := BatchCommitContentReader(t.Context(), repo, "HEAD", []string{app, missing}, false)
 	require.NoError(t, err)
 
 	createFile(t, repo, "app.go", "package newer\n")
@@ -63,7 +63,7 @@ exec "$CLARITY_TEST_GIT" "$@"
 	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	app := filepath.Join(repo, "app.go")
-	reader, err := BatchCommitContentReader(t.Context(), repo, "HEAD", []string{app})
+	reader, err := BatchCommitContentReader(t.Context(), repo, "HEAD", []string{app}, false)
 	require.NoError(t, err)
 	data, err := reader(app)
 	require.NoError(t, err)
