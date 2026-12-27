@@ -1,0 +1,3 @@
+test nestedCheckoutIsWatchedTwiceAtStartup
+  observe([placeNested, scanMain, reconcile])
+  returns (main = registered, linked = registered, owners = 2, sourceDescriptors = 48, coverage = duplicateOwners)

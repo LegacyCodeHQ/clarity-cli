@@ -1,0 +1,3 @@
+test removingNestedCheckoutEliminatesCoverage
+  observe([placeNested, scanMain, reconcile, removeLinked, reconcile])
+  returns (main = unregistered, linked = unregistered, owners = 0, sourceDescriptors = 0, coverage = uncovered)

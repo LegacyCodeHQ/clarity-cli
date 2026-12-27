@@ -1,0 +1,3 @@
+test siblingCheckoutHasOneOwner
+  observe([placeSibling, scanMain, reconcile])
+  returns (main = unregistered, linked = registered, owners = 1, sourceDescriptors = 24, coverage = singleOwner)
