@@ -8,7 +8,9 @@ import (
 // GetRepositoryPollState reads the branch, commit and dirty paths in one Git
 // status call. It returns the same status record format as GetRepositoryState.
 func GetRepositoryPollState(repoPath string) (RepositoryState, error) {
-	output, stderr, err := runGitCommand(repoPath, "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=all", "-z")
+	// A background status read must not rewrite the index and trigger its own
+	// filesystem notification.
+	output, stderr, err := runGitCommand(repoPath, "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=all", "-z")
 	if err != nil {
 		return RepositoryState{}, gitCommandError(err, stderr)
 	}

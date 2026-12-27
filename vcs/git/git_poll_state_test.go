@@ -35,8 +35,9 @@ func TestGetRepositoryPollStateUsesOneGitCommand(t *testing.T) {
 		}
 		require.NoError(t, json.Unmarshal([]byte(line), &entry))
 		if entry.Event == "start" {
-			require.GreaterOrEqual(t, len(entry.Args), 2)
-			commands = append(commands, entry.Args[1])
+			require.GreaterOrEqual(t, len(entry.Args), 3)
+			require.Equal(t, "--no-optional-locks", entry.Args[1])
+			commands = append(commands, entry.Args[2])
 		}
 	}
 	require.Equal(t, []string{"status"}, commands)

@@ -2,19 +2,15 @@ package watch
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
-	"log/slog"
 	"os"
-	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/LegacyCodeHQ/clarity/cmd/show/formatters"
 	"github.com/LegacyCodeHQ/clarity/cmd/watch/protocol"
 	"github.com/LegacyCodeHQ/clarity/vcs/git"
-	"github.com/fsnotify/fsnotify"
 )
 
 // worktreeReconcileInterval backs up fsnotify delivery with a lightweight
@@ -124,11 +120,13 @@ func runSupervisor(ctx context.Context, cwd string, opts *watchOptions, b *broke
 	}
 
 	sup := &supervisor{
-		b:         b,
-		opts:      opts,
-		formatter: formatter,
-		rootPath:  descriptors[0].Path,
-		watchers:  make(map[string]*worktreeWatch),
+		b:                b,
+		opts:             opts,
+		formatter:        formatter,
+		rootPath:         descriptors[0].Path,
+		checkSlot:        make(chan struct{}, 1),
+		initialWorktrees: len(descriptors),
+		watchers:         make(map[string]*worktreeWatch),
 	}
 	paths := make([]string, 0, len(descriptors))
 	for _, desc := range descriptors {
@@ -143,11 +141,11 @@ func runSupervisor(ctx context.Context, cwd string, opts *watchOptions, b *broke
 	// Meta-watching is best-effort; if the common dir can't be resolved or the
 	// watcher fails, the periodic scan still discovers or restarts watchers.
 	if commonDir, err := git.GetCommonDir(cwd); err == nil {
-		sup.commonDir = commonDir
+		sup.commonDir = normalizeWatchPath(commonDir)
 		ready := make(chan struct{})
 		done := make(chan struct{})
 		go func() {
-			_ = sup.runMetaWatcher(ctx, ready, changed)
+			_ = watchGitMetadata(ctx, sup.commonDir, ready, changed, sup.notifyGitChange)
 			close(done)
 		}()
 		<-ready
@@ -179,17 +177,22 @@ func runSupervisor(ctx context.Context, cwd string, opts *watchOptions, b *broke
 type worktreeWatcher func(context.Context, string, string, *watchOptions, *broker, formatters.Formatter, <-chan struct{}) error
 
 type worktreeWatch struct {
-	cancel context.CancelFunc
+	cancel      context.CancelFunc
+	gitChanges  chan struct{}
+	gitOverflow chan struct{}
 }
 
 type supervisor struct {
-	b         *broker
-	opts      *watchOptions
-	formatter formatters.Formatter
-	commonDir string
-	rootPath  string
-	watch     worktreeWatcher
-	ownership watchOwnership
+	b                *broker
+	opts             *watchOptions
+	formatter        formatters.Formatter
+	commonDir        string
+	rootPath         string
+	watch            worktreeWatcher
+	ownership        watchOwnership
+	checkSlot        chan struct{}
+	initialWorktrees int
+	watcherStarts    int
 
 	mu       sync.Mutex
 	watchers map[string]*worktreeWatch // nil for a known worktree whose watcher exited
@@ -200,7 +203,11 @@ func (s *supervisor) spawnWatcher(parent context.Context, desc protocol.Worktree
 		return
 	}
 	wctx, cancel := context.WithCancel(parent)
-	current := &worktreeWatch{cancel: cancel}
+	current := &worktreeWatch{
+		cancel:      cancel,
+		gitChanges:  make(chan struct{}, 1),
+		gitOverflow: make(chan struct{}, 1),
+	}
 	s.mu.Lock()
 	if parent.Err() != nil || s.watchers[desc.ID] != nil {
 		s.mu.Unlock()
@@ -208,8 +215,24 @@ func (s *supervisor) spawnWatcher(parent context.Context, desc protocol.Worktree
 		return
 	}
 	s.watchers[desc.ID] = current
+	s.watcherStarts++
+	// Spread startup fallback ticks evenly. Late arrivals use slots within
+	// the same interval so watches discovered together don't all poll at once.
+	fallbackDelay := gitStatePollInterval * time.Duration((s.watcherStarts-1)%10+1) / 10
+	if s.watcherStarts <= s.initialWorktrees {
+		fallbackDelay = gitStatePollInterval * time.Duration(s.watcherStarts) / time.Duration(s.initialWorktrees)
+	}
 	s.mu.Unlock()
 	s.b.registerWorktree(desc)
+	if s.checkSlot != nil {
+		select {
+		case s.checkSlot <- struct{}{}:
+			defer func() { <-s.checkSlot }()
+		case <-parent.Done():
+			cancel()
+			return
+		}
+	}
 
 	// Account for commits made while the previous watcher was stopped before
 	// a clean seed can clear the working set.
@@ -220,7 +243,14 @@ func (s *supervisor) spawnWatcher(parent context.Context, desc protocol.Worktree
 	watch := s.watch
 	if watch == nil {
 		watch = func(ctx context.Context, id, path string, opts *watchOptions, b *broker, formatter formatters.Formatter, seedRetry <-chan struct{}) error {
-			return watchAndRebuild(ctx, id, path, opts, b, formatter, seedRetry, &s.ownership)
+			return watchAndRebuild(ctx, id, path, opts, b, formatter, seedRetry, watchRunConfig{
+				ownership:     &s.ownership,
+				commonGitDir:  s.commonDir,
+				gitChanges:    current.gitChanges,
+				gitOverflow:   current.gitOverflow,
+				checkSlot:     s.checkSlot,
+				fallbackDelay: fallbackDelay,
+			})
 		}
 	}
 	// The seed can fail before the watcher starts processing notifications.
@@ -306,67 +336,6 @@ func (s *supervisor) shutdown() {
 	}
 }
 
-// runMetaWatcher installs an fsnotify watch on `<common>/worktrees/`. Any event
-// there — `git worktree add`, `remove`, or `move` — is treated as a bare trigger
-// to reconcile: the watch carries no per-event logic, since `git worktree list`
-// (via reconcileWorktrees) is the single source of truth for the tab set. A
-// periodic tick in runSupervisor backstops dropped fsnotify events.
-// `ready` is closed once the fsnotify watch is in place, so callers can
-// sequence work that must not race with the watch installation.
-func (s *supervisor) runMetaWatcher(ctx context.Context, ready, changed chan<- struct{}) error {
-	closeReady := func() {
-		if ready != nil {
-			close(ready)
-			ready = nil
-		}
-	}
-	defer closeReady()
-
-	worktreesDir := filepath.Join(s.commonDir, "worktrees")
-	if err := os.MkdirAll(worktreesDir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("ensure worktrees dir: %w", err)
-	}
-
-	watcher, err := fsnotify.NewWatcher()
-	if err != nil {
-		return fmt.Errorf("meta-watcher create: %w", err)
-	}
-	defer watcher.Close()
-
-	if err := watcher.Add(worktreesDir); err != nil {
-		return fmt.Errorf("meta-watcher add %s: %w", worktreesDir, err)
-	}
-
-	// The watch is installed; let startup proceed.
-	closeReady()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case _, ok := <-watcher.Events:
-			if !ok {
-				return nil
-			}
-			select {
-			case changed <- struct{}{}:
-			default:
-			}
-		case err, ok := <-watcher.Errors:
-			if !ok {
-				return nil
-			}
-			// kqueue reports the worktrees dir being removed (e.g. the last
-			// linked worktree was pruned) as a benign ENOENT; reconcile handles
-			// the actual teardown, so don't spam stderr.
-			if isMissingPath(err) {
-				slog.Debug("meta-watched path removed", "error", err)
-				continue
-			}
-			fmt.Fprintf(os.Stderr, "meta-watcher error: %v\n", err)
-		}
-	}
-}
-
 func (s *supervisor) reconcileWorktrees(ctx context.Context) {
 	worktrees, err := git.ListWorktrees(s.rootPath)
 	if err != nil {
@@ -418,4 +387,25 @@ func (s *supervisor) linkedWatchersMissingFrom(seen map[string]bool) []string {
 		}
 	}
 	return missing
+}
+
+func (s *supervisor) notifyGitChange(worktreeID, ref string, urgent bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, watch := range s.watchers {
+		if watch == nil || (worktreeID != "" && id != worktreeID) {
+			continue
+		}
+		if ref != "" {
+			head := s.b.worktreeHEAD(id)
+			if head.Commit != "" && head.Ref != ref && !strings.HasPrefix(head.Ref, ref+"/") {
+				continue
+			}
+		}
+		if urgent {
+			signalWatchCheck(watch.gitOverflow)
+		} else {
+			signalWatchCheck(watch.gitChanges)
+		}
+	}
 }

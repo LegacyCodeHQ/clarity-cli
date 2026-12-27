@@ -1231,7 +1231,7 @@ func TestWatchAndRebuild_DetectsFileRename(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { _ = watchAndRebuild(ctx, "main", dir, opts, b, formatter, nil, nil) }()
+	go func() { _ = watchAndRebuild(ctx, "main", dir, opts, b, formatter, nil, watchRunConfig{}) }()
 
 	// Give the watcher a moment to install its fsnotify watches before we
 	// mutate the tree. Then create the first uncommitted change so the watcher
@@ -1257,7 +1257,7 @@ func TestWatchAndRebuild_DetectsFileRename(t *testing.T) {
 	require.NoError(t, os.Rename(originalPath, renamedPath))
 	require.NoError(t, os.WriteFile(consumerPath, []byte("import './ScatterPlot';\n"), 0o644))
 
-	// Wait long enough for fsnotify debounce + git state poll to fire.
+	// Wait for the source event to trigger a check after the debounce window.
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if snap, ok := latestSnapshot(b); ok && strings.Contains(snap, "ScatterPlot.ts") {
@@ -1296,19 +1296,18 @@ func TestWatchAndRebuild_DebounceFiresOnEverySaveCycle(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { _ = watchAndRebuild(ctx, "main", dir, opts, b, formatter, nil, nil) }()
+	go func() { _ = watchAndRebuild(ctx, "main", dir, opts, b, formatter, nil, watchRunConfig{}) }()
 
 	time.Sleep(100 * time.Millisecond)
 
-	// First edit makes the file dirty and changes porcelain — both the
-	// debounce arm and the git poller will trigger a rebuild here.
+	// The first edit makes the file dirty and changes status.
 	require.NoError(t, os.WriteFile(target, []byte("export const v = 1;\n"), 0o644))
 	waitForSnapshotID(t, b, 1, 2*time.Second)
 
 	// Second edit grows the file. Porcelain stays `" M app.ts"`, so the
 	// git poller sees state_changed=false — but the diff stats change, so
-	// the rendered DOT differs and a republish would NOT be deduped. The
-	// ONLY path that can republish here is the fsnotify debounce arm.
+	// the rendered DOT differs. The source event should publish it well
+	// before the next fallback check.
 	require.NoError(t, os.WriteFile(target, []byte("export const v = 2;\nexport const w = 3;\n"), 0o644))
 	waitForSnapshotID(t, b, 2, 2*time.Second)
 }
@@ -1319,7 +1318,7 @@ func TestWatchAndRebuild_DebounceFiresOnEverySaveCycle(t *testing.T) {
 // fsnotify debounce coalescing entirely. During an active multi-write burst
 // (a refactor, a codegen regen) this makes the poller sample and report
 // whatever transient, syntactically-broken intermediate state a file happens
-// to be in at each 500ms tick, even though the fsnotify path is correctly
+// to be in at a fallback tick, even though the fsnotify path is correctly
 // deferring its own rebuild the whole time because writes keep arriving
 // faster than its debounce window.
 func TestWatchAndRebuild_GitStatePollDoesNotSampleMidChurnState(t *testing.T) {
@@ -1341,7 +1340,9 @@ func TestWatchAndRebuild_GitStatePollDoesNotSampleMidChurnState(t *testing.T) {
 	defer cancel()
 
 	stderr := captureStderr(t, func() {
-		go func() { _ = watchAndRebuild(ctx, "main", dir, opts, b, formatter, nil, nil) }()
+		go func() {
+			_ = watchAndRebuild(ctx, "main", dir, opts, b, formatter, nil, watchRunConfig{fallbackDelay: 450 * time.Millisecond})
+		}()
 
 		time.Sleep(100 * time.Millisecond)
 
@@ -1350,9 +1351,8 @@ func TestWatchAndRebuild_GitStatePollDoesNotSampleMidChurnState(t *testing.T) {
 		// user-observed "expected 'package', found 'func'" failure). Each
 		// write's content differs so the git-state signature changes on every
 		// tick. Writes are spaced well inside the 300ms fsnotify debounce
-		// window, and the burst spans well past the 500ms git-state poll
-		// interval, so only the poller — not fsnotify — can observe these
-		// broken intermediate states.
+		// window. The deliberately early first fallback samples the worktree
+		// during the burst, before the final source write.
 		for i := 0; i < 10; i++ {
 			broken := fmt.Sprintf("func Hello() string {\n\treturn \"broken v%d\"\n}\n", i)
 			require.NoError(t, os.WriteFile(target, []byte(broken), 0o644))

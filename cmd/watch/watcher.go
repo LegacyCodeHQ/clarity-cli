@@ -18,9 +18,9 @@ import (
 )
 
 const debounceInterval = 300 * time.Millisecond
-const gitStatePollInterval = 500 * time.Millisecond
+const gitStatePollInterval = 5 * time.Second
 
-func watchAndRebuild(ctx context.Context, worktreeID, worktreePath string, opts *watchOptions, b *broker, formatter formatters.Formatter, seedRetry <-chan struct{}, ownership *watchOwnership) error {
+func watchAndRebuild(ctx context.Context, worktreeID, worktreePath string, opts *watchOptions, b *broker, formatter formatters.Formatter, seedRetry <-chan struct{}, config watchRunConfig) error {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return fmt.Errorf("failed to create file watcher: %w", err)
@@ -29,24 +29,49 @@ func watchAndRebuild(ctx context.Context, worktreeID, worktreePath string, opts 
 
 	add := watcher.Add
 	scan := addWatchDirsWithAdder
-	if ownership != nil {
-		add = ownership.track(watcher, worktreePath)
-		defer ownership.untrack(watcher)
+	if config.ownership != nil {
+		add = config.ownership.track(watcher, worktreePath)
+		defer config.ownership.untrack(watcher)
 		scan = walkWatchDirs
 	}
 	if err := scan(worktreePath, add); err != nil {
 		return fmt.Errorf("failed to watch directories: %w", err)
 	}
 
+	gitDir, err := git.GetGitDir(worktreePath)
+	if err == nil {
+		gitDir = normalizeWatchPath(gitDir)
+		if gitDir != config.commonGitDir {
+			err = watcher.Add(gitDir)
+		}
+	}
+	if err != nil {
+		slog.Debug("watch worktree Git metadata", "worktree", worktreePath, "error", err)
+	}
+
 	return runWatchLoop(ctx, worktreeID, worktreePath, opts, b, formatter, watchNotifications{
-		events:    watcher.Events,
-		errors:    watcher.Errors,
-		add:       add,
-		seedRetry: seedRetry,
+		events:        watcher.Events,
+		errors:        watcher.Errors,
+		add:           add,
+		seedRetry:     seedRetry,
+		gitDir:        gitDir,
+		gitChanges:    config.gitChanges,
+		gitOverflow:   config.gitOverflow,
+		checkSlot:     config.checkSlot,
+		fallbackDelay: config.fallbackDelay,
 		matchesWorktree: func() bool {
 			return currentWorktreeMatches(worktreePath, worktreeID)
 		},
 	})
+}
+
+type watchRunConfig struct {
+	ownership     *watchOwnership
+	commonGitDir  string
+	gitChanges    <-chan struct{}
+	gitOverflow   <-chan struct{}
+	checkSlot     chan struct{}
+	fallbackDelay time.Duration
 }
 
 type watchNotifications struct {
@@ -55,6 +80,11 @@ type watchNotifications struct {
 	add             watchDirAdder
 	seedRetry       <-chan struct{}
 	matchesWorktree func() bool
+	gitDir          string
+	gitChanges      <-chan struct{}
+	gitOverflow     <-chan struct{}
+	checkSlot       chan struct{}
+	fallbackDelay   time.Duration
 }
 
 func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *watchOptions, b *broker, formatter formatters.Formatter, notifications watchNotifications) error {
@@ -62,11 +92,20 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 	var debounceC <-chan time.Time
 	var restoreWatches bool
 	var retryRebuild bool
+	var rebuildNeeded bool
+	var quietReached bool
+	var sampleRequested bool
+
+	checkSlot := notifications.checkSlot
+	if checkSlot == nil {
+		checkSlot = make(chan struct{}, 1)
+	}
 	// armDebounce defers a rebuild until debounceInterval has passed with no
 	// further relevant activity. Filesystem events, overflow recovery, and Git
 	// polling share this timer so a burst schedules one rebuild after the
 	// tree goes quiet.
 	armDebounce := func() {
+		quietReached = false
 		if debounceTimer == nil {
 			debounceTimer = time.NewTimer(debounceInterval)
 			debounceC = debounceTimer.C
@@ -83,15 +122,23 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 		lastHEAD = head
 		return nil
 	}
+	select {
+	case checkSlot <- struct{}{}:
+	case <-ctx.Done():
+		return nil
+	}
+
 	lastGitState, err := git.GetRepositoryPollState(worktreePath)
 	if err == nil {
 		if notifications.matchesWorktree != nil && !notifications.matchesWorktree() {
+			<-checkSlot
 			return nil
 		}
 		err = observeHEAD(lastGitState.HEAD)
 	}
 	if err != nil {
 		if finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
+			<-checkSlot
 			return nil
 		}
 		fmt.Fprintf(os.Stderr, "git state read error: %v\n", err)
@@ -104,11 +151,15 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 		return fingerprint
 	}
 	lastDirtySources := sampleDirtySources(lastGitState)
+	<-checkSlot
 	confirmGraphHEAD := func() bool {
-		if notifications.matchesWorktree != nil && !notifications.matchesWorktree() {
+		if ctx.Err() != nil || (notifications.matchesWorktree != nil && !notifications.matchesWorktree()) {
 			return false
 		}
 		head, err := git.GetHEADState(worktreePath)
+		if ctx.Err() != nil || (notifications.matchesWorktree != nil && !notifications.matchesWorktree()) {
+			return false
+		}
 		if err == nil && head == lastHEAD {
 			return true
 		}
@@ -128,10 +179,75 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 		armDebounce()
 		return false
 	}
-	gitStateTicker := time.NewTicker(gitStatePollInterval)
-	defer gitStateTicker.Stop()
+	delay := notifications.fallbackDelay
+	if delay <= 0 {
+		delay = gitStatePollInterval
+	}
+	nextFallback := time.Now().Add(delay)
+	fallback := time.NewTimer(delay)
+	defer fallback.Stop()
+
+	check := func(publish bool) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		if !pathExists(worktreePath) {
+			b.markWorktreeFinished(worktreeID)
+			return false
+		}
+		if notifications.matchesWorktree != nil && !notifications.matchesWorktree() {
+			return false
+		}
+		state, err := git.GetRepositoryPollState(worktreePath)
+		if err != nil {
+			if finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
+				return false
+			}
+			fmt.Fprintf(os.Stderr, "git state read error: %v\n", err)
+			return true
+		}
+		dirtySources := sampleDirtySources(state)
+		if ctx.Err() != nil || (notifications.matchesWorktree != nil && !notifications.matchesWorktree()) {
+			return false
+		}
+		if state != lastGitState || state.HEAD != lastHEAD || dirtySources != lastDirtySources {
+			if err := observeHEAD(state.HEAD); err != nil {
+				if finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
+					return false
+				}
+				fmt.Fprintf(os.Stderr, "git commit history read error: %v\n", err)
+				return true
+			}
+			lastGitState = state
+			lastDirtySources = dirtySources
+			rebuildNeeded = true
+		}
+		if !publish {
+			if (rebuildNeeded || retryRebuild) && debounceTimer == nil {
+				armDebounce()
+			}
+			return true
+		}
+		if restoreWatches {
+			restoreWatches = false
+			if err := walkWatchDirs(worktreePath, notifications.add); err != nil && !isMissingPath(err) {
+				fmt.Fprintf(os.Stderr, "failed to restore directory watches: %v\n", err)
+			}
+		}
+		if rebuildNeeded || retryRebuild {
+			rebuildNeeded = false
+			retryRebuild = publishCurrentGraphWhen(worktreeID, worktreePath, opts, b, formatter, confirmGraphHEAD)
+		}
+		return true
+	}
 
 	for {
+		var ready chan struct{}
+		if sampleRequested || quietReached {
+			// Keep receiving events while a different worktree holds the slot.
+			// A new event can move this worktree's debounce deadline.
+			ready = checkSlot
+		}
 		select {
 		case <-ctx.Done():
 			if debounceTimer != nil {
@@ -142,9 +258,22 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 		case <-notifications.seedRetry:
 			retryRebuild = true
 
+		case <-notifications.gitChanges:
+			armDebounce()
+
+		case <-notifications.gitOverflow:
+			sampleRequested = true
+
 		case event, ok := <-notifications.events:
 			if !ok {
 				return nil
+			}
+
+			if notifications.gitDir != "" && pathIsWithin(notifications.gitDir, event.Name) {
+				if isWorktreeGitEvent(notifications.gitDir, event) {
+					armDebounce()
+				}
+				continue
 			}
 
 			// Directory create events generally have no supported source-file
@@ -168,6 +297,7 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 				continue
 			}
 
+			rebuildNeeded = true
 			armDebounce()
 
 		case err, ok := <-notifications.errors:
@@ -186,65 +316,33 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 				// Lost events can hide writes from the Git poll and leave
 				// newly created directories unwatched.
 				restoreWatches = true
+				rebuildNeeded = true
+				sampleRequested = true
 				armDebounce()
 			}
 
-		case <-gitStateTicker.C:
-			// Teardown backstop: if the worktree directory has vanished (its
-			// `git worktree remove` REMOVE event may have been coalesced/dropped
-			// by fsnotify during a batch removal), stop polling git against the
-			// dead path and flip the tab to a finished, closable record. This is
-			// independent of the meta-watcher, which is the main trigger.
-			if !pathExists(worktreePath) {
-				b.markWorktreeFinished(worktreeID)
-				return nil
-			}
-			if notifications.matchesWorktree != nil && !notifications.matchesWorktree() {
-				return nil
-			}
-			state, err := git.GetRepositoryPollState(worktreePath)
-			if err != nil {
-				if finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
-					return nil
-				}
-				fmt.Fprintf(os.Stderr, "git state read error: %v\n", err)
-				continue
-			}
-			dirtySources := sampleDirtySources(state)
-			if state == lastGitState && state.HEAD == lastHEAD && dirtySources == lastDirtySources {
-				// A file can return with the same contents sampled before a failed rebuild.
-				if retryRebuild && debounceTimer == nil {
-					armDebounce()
-				}
-				continue
-			}
-			if err := observeHEAD(state.HEAD); err != nil {
-				if finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
-					return nil
-				}
-				fmt.Fprintf(os.Stderr, "git commit history read error: %v\n", err)
-				continue
-			}
-			lastGitState = state
-			lastDirtySources = dirtySources
-			// Defer to the debounce timer rather than rebuilding immediately:
-			// a state change detected mid-burst (a refactor, a codegen regen)
-			// otherwise samples whatever half-written state the tree is in
-			// at this exact poll tick.
-			armDebounce()
+		case <-fallback.C:
+			now := time.Now()
+			periods := now.Sub(nextFallback)/gitStatePollInterval + 1
+			nextFallback = nextFallback.Add(periods * gitStatePollInterval)
+			fallback.Reset(nextFallback.Sub(now))
+			sampleRequested = true
 
 		case <-debounceC:
-			// Drop the fired timer before rebuilding so an observed HEAD
-			// change can schedule a fresh pass.
 			debounceC = nil
 			debounceTimer = nil
-			if restoreWatches {
-				restoreWatches = false
-				if err := walkWatchDirs(worktreePath, notifications.add); err != nil && !isMissingPath(err) {
-					fmt.Fprintf(os.Stderr, "failed to restore directory watches: %v\n", err)
-				}
+			quietReached = true
+
+		case ready <- struct{}{}:
+			publish := quietReached
+			quietReached = false
+			sampleRequested = false
+			keepWatching := check(publish)
+			<-checkSlot
+			if !keepWatching {
+				return nil
 			}
-			retryRebuild = publishCurrentGraphWhen(worktreeID, worktreePath, opts, b, formatter, confirmGraphHEAD)
+
 		}
 	}
 }
