@@ -1,0 +1,3 @@
+test combinedReadDetectsEditAfterCommit
+  observe([editWithoutNotification, poll, commitChanges, editWithoutNotification, poll])
+  returns (observed = (branch = mainBranch, commit = afterCommit, status = modified, bytes = editedBytes), commands = 2, sourceSamples = 2)

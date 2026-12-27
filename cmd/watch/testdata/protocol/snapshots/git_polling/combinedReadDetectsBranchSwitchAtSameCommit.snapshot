@@ -1,0 +1,3 @@
+test combinedReadDetectsBranchSwitchAtSameCommit
+  observe([switchBranch, poll])
+  returns (observed = (branch = topicBranch, commit = beforeCommit, status = clean, bytes = originalBytes), commands = 1, sourceSamples = 0)

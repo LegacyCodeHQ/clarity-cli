@@ -1,0 +1,3 @@
+test combinedReadStillSamplesDirtyBytesWithUnchangedStatus
+  observe([editWithoutNotification, poll, rewriteWithoutMetadataChange, poll])
+  returns (observed = (branch = mainBranch, commit = beforeCommit, status = modified, bytes = rewrittenBytes), commands = 2, sourceSamples = 2)

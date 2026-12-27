@@ -1,0 +1,3 @@
+test combinedReadDetectsCommitAndCleanWorktree
+  observe([editWithoutNotification, poll, commitChanges, poll])
+  returns (observed = (branch = mainBranch, commit = afterCommit, status = clean, bytes = editedBytes), commands = 2, sourceSamples = 1)

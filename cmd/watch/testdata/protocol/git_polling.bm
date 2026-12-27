@@ -1,0 +1,65 @@
+type Count: int
+op Count: +
+type Sampler: combined | separate
+type Branch: mainBranch | topicBranch
+type Commit: beforeCommit | afterCommit
+type Status: clean | modified
+type Source: originalBytes | editedBytes | rewrittenBytes
+type Operation: useSeparateReads | editWithoutNotification | rewriteWithoutMetadataChange | switchBranch | commitChanges | poll
+type Trace: list<Operation>
+type Snapshot: (branch: Branch, commit: Commit, status: Status, bytes: Source)
+type State: (sampler: Sampler, disk: Snapshot, observed: Snapshot, commands: Count, sourceSamples: Count)
+type View: (observed: Snapshot, commands: Count, sourceSamples: Count)
+
+let cleanMain: Snapshot = (branch = mainBranch, commit = beforeCommit, status = clean, bytes = originalBytes)
+let initial: State = (sampler = combined, disk = cleanMain, observed = cleanMain, commands = 0, sourceSamples = 0)
+
+fn sample(state: State): State {
+  let commands: Count = match state.sampler {
+    combined => 1
+    separate => 3
+  }
+  let sourceSamples: Count = match state.disk.status {
+    clean => 0
+    modified => 1
+  }
+  return (state with observed = state.disk, commands = state.commands + commands, sourceSamples = state.sourceSamples + sourceSamples)
+}
+
+entry fn observe(trace: Trace): View {
+  let state: State = for operation in trace with state = initial {
+    match operation {
+      useSeparateReads => (state with sampler = separate)
+      editWithoutNotification => (state with disk = (state.disk with status = modified, bytes = editedBytes))
+      rewriteWithoutMetadataChange => (state with disk = (state.disk with bytes = rewrittenBytes))
+      switchBranch => (state with disk = (state.disk with branch = topicBranch))
+      commitChanges => (state with disk = (state.disk with commit = afterCommit, status = clean))
+      poll => sample(state)
+    }
+  }
+  return (observed = state.observed, commands = state.commands, sourceSamples = state.sourceSamples)
+}
+
+test separateIdleReadsUseThreeCommandsPerPoll {
+  observe([useSeparateReads, poll, poll])
+}
+
+test combinedIdleReadUsesOneCommandPerPoll {
+  observe([poll, poll])
+}
+
+test combinedReadStillSamplesDirtyBytesWithUnchangedStatus {
+  observe([editWithoutNotification, poll, rewriteWithoutMetadataChange, poll])
+}
+
+test combinedReadDetectsBranchSwitchAtSameCommit {
+  observe([switchBranch, poll])
+}
+
+test combinedReadDetectsCommitAndCleanWorktree {
+  observe([editWithoutNotification, poll, commitChanges, poll])
+}
+
+test combinedReadDetectsEditAfterCommit {
+  observe([editWithoutNotification, poll, commitChanges, editWithoutNotification, poll])
+}
