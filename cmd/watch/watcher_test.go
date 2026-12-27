@@ -43,7 +43,7 @@ func TestAddWatchDirsLeavesNestedLinkedWorktreeToItsOwnWatcher(t *testing.T) {
 }
 
 func TestWatchOwnershipTransfersAnExistingNestedDirectory(t *testing.T) {
-	root := t.TempDir()
+	root := normalizeWatchPath(t.TempDir())
 	initGitRepo(t, root)
 	linked := filepath.Join(root, "checkouts", "feature")
 	linkedSource := filepath.Join(linked, "src")
