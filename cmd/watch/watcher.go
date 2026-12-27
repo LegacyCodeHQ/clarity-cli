@@ -83,7 +83,7 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 		lastHEAD = head
 		return nil
 	}
-	lastGitState, err := git.GetRepositoryState(worktreePath)
+	lastGitState, err := git.GetRepositoryPollState(worktreePath)
 	if err == nil {
 		if notifications.matchesWorktree != nil && !notifications.matchesWorktree() {
 			return nil
@@ -202,7 +202,7 @@ func runWatchLoop(ctx context.Context, worktreeID, worktreePath string, opts *wa
 			if notifications.matchesWorktree != nil && !notifications.matchesWorktree() {
 				return nil
 			}
-			state, err := git.GetRepositoryState(worktreePath)
+			state, err := git.GetRepositoryPollState(worktreePath)
 			if err != nil {
 				if finishWorktreeIfRemoved(worktreeID, worktreePath, b) {
 					return nil
